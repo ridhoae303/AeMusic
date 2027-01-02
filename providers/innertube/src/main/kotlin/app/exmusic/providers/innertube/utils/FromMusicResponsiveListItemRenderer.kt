@@ -54,4 +54,11 @@ fun Innertube.SongItem.Companion.from(renderer: MusicResponsiveListItemRenderer)
             ?.thumbnail
             ?.thumbnails
             ?.largest
-    ).takeIf { it.info?.endpoint?.videoId != null }
+    ).takeIf { song ->
+        val endpoint = song.info?.endpoint ?: return@takeIf false
+        val type = endpoint.watchEndpointMusicSupportedConfigs
+            ?.watchEndpointMusicConfig
+            ?.musicVideoType
+        endpoint.videoId != null && (type == "MUSIC_VIDEO_TYPE_ATV" ||
+            type == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK")
+    }

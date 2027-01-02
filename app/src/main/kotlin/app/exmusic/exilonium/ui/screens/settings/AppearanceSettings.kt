@@ -1,5 +1,7 @@
 package app.exmusic.exilonium.ui.screens.settings
 
+import android.app.LocaleManager
+import android.os.LocaleList
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,32 +9,47 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import app.exmusic.core.ui.BuiltInFontFamily
 import app.exmusic.core.ui.ColorMode
 import app.exmusic.core.ui.ColorSource
 import app.exmusic.core.ui.Darkness
 import app.exmusic.core.ui.LocalAppearance
 import app.exmusic.core.ui.ThumbnailRoundness
-import app.exmusic.core.ui.googleFontsAvailable
 import app.exmusic.core.ui.utils.isAtLeastAndroid13
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.preferences.AppearancePreferences
 import app.exmusic.exilonium.preferences.PlayerPreferences
 import app.exmusic.exilonium.ui.screens.Route
-import app.exmusic.exilonium.utils.currentLocale
+import app.exmusic.exilonium.utils.AppLanguage
 import app.exmusic.exilonium.utils.findActivity
-import app.exmusic.exilonium.utils.startLanguagePicker
+import kotlinx.collections.immutable.toImmutableList
 
 @Route
 @Composable
 fun AppearanceSettings() = with(AppearancePreferences) {
     val (colorPalette) = LocalAppearance.current
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val isDark = isSystemInDarkTheme()
+    val selectedAppLanguage = remember(configuration, appLanguageTag) {
+        if (isAtLeastAndroid13) {
+            context.getSystemService(LocaleManager::class.java)
+                ?.applicationLocales
+                ?.get(0)
+                ?.toLanguageTag()
+                ?.let(AppLanguage::fromTag)
+                ?: AppLanguage.SystemDefault
+        } else {
+            AppLanguage.fromTag(appLanguageTag)
+        }
+    }
 
     SettingsCategoryScreen(title = stringResource(R.string.appearance)) {
         SettingsGroup(title = stringResource(R.string.colors)) {
@@ -87,28 +104,43 @@ fun AppearanceSettings() = with(AppearancePreferences) {
             )
         }
         SettingsGroup(title = stringResource(R.string.text)) {
-            if (isAtLeastAndroid13) SettingsEntry(
-                title = stringResource(R.string.language),
-                text = currentLocale()?.displayLanguage
-                    ?: stringResource(R.string.color_source_default),
-                onClick = {
-                    context.findActivity().startLanguagePicker()
+            ValueSelectorSettingsEntry(
+                title = stringResource(R.string.change_language),
+                selectedValue = selectedAppLanguage,
+                values = AppLanguage.values().toList().toImmutableList(),
+                onValueSelect = { language ->
+                    // Update SharedPreferences before recreating; apply() updates its in-memory
+                    // value immediately, while the preference delegate schedules writes on IO.
+                    context.getSharedPreferences("preferences", android.content.Context.MODE_PRIVATE)
+                        .edit {
+                            putString("appLanguageTag", language.localeTag)
+                        }
+                    if (isAtLeastAndroid13) {
+                        context.getSystemService(LocaleManager::class.java)?.applicationLocales =
+                            if (language.localeTag.isBlank()) {
+                                LocaleList.getEmptyLocaleList()
+                            } else {
+                                LocaleList.forLanguageTags(language.localeTag)
+                            }
+                    } else {
+                        context.findActivity().recreate()
+                    }
+                },
+                valueText = { language ->
+                    if (language == AppLanguage.SystemDefault) {
+                        stringResource(R.string.system_default_language)
+                    } else {
+                        language.displayName
+                    }
                 }
             )
 
-            if (googleFontsAvailable()) EnumValueSelectorSettingsEntry(
+            EnumValueSelectorSettingsEntry(
                 title = stringResource(R.string.font),
                 selectedValue = fontFamily,
                 onValueSelect = { fontFamily = it },
                 valueText = {
                     if (it == BuiltInFontFamily.System) stringResource(R.string.use_system_font) else it.name
-                }
-            ) else SwitchSettingsEntry(
-                title = stringResource(R.string.use_system_font),
-                text = stringResource(R.string.use_system_font_description),
-                isChecked = fontFamily == BuiltInFontFamily.System,
-                onCheckedChange = {
-                    fontFamily = if (it) BuiltInFontFamily.System else BuiltInFontFamily.Poppins
                 }
             )
 
@@ -162,18 +194,12 @@ fun AppearanceSettings() = with(AppearancePreferences) {
             )
 
             SwitchSettingsEntry(
-                title = stringResource(R.string.pip),
-                text = stringResource(R.string.pip_description),
-                isChecked = autoPip,
-                onCheckedChange = { autoPip = it }
-            )
-
-            SwitchSettingsEntry(
                 title = stringResource(R.string.auto_open_player),
                 text = stringResource(R.string.auto_open_player_description),
                 isChecked = openPlayer,
                 onCheckedChange = { openPlayer = it }
             )
+
         }
         SettingsGroup(title = stringResource(R.string.haptics)) {
             SwitchSettingsEntry(

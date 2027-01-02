@@ -1,8 +1,5 @@
 package app.exmusic.exilonium.ui.screens.home
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -32,7 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalIconButton
@@ -48,11 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
 import app.exmusic.core.ui.Dimensions
 import app.exmusic.core.ui.LocalAppearance
-import app.exmusic.core.ui.shimmer
 import app.exmusic.core.ui.utils.px
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.models.Song
@@ -91,24 +85,8 @@ import kotlinx.collections.immutable.toImmutableList
 private val SPEED_DIAL_THREE_COL_MIN_WIDTH = 420.dp
 private const val SPEED_DIAL_DEFAULT_COLUMNS = 2
 private const val SPEED_DIAL_TABLET_COLUMNS = 3
-private const val REVEAL_FADE_MS = 420
-private val REVEAL_SLIDE_DP = 20.dp
-private val RevealEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-@Composable
-private fun Modifier.revealOnAppear(revealed: Boolean, label: String): Modifier {
-    val progress by animateFloatAsState(
-        targetValue = if (revealed) 1f else 0f,
-        animationSpec = tween(durationMillis = REVEAL_FADE_MS, easing = RevealEasing),
-        label = label
-    )
-    val slidePx = with(LocalDensity.current) { REVEAL_SLIDE_DP.toPx() }
-    return graphicsLayer {
-        alpha = progress
-        translationY = (1f - progress) * slidePx
-        compositingStrategy = CompositingStrategy.ModulateAlpha
-    }
-}
+@Suppress("UNUSED_PARAMETER")
+private fun Modifier.revealOnAppear(revealed: Boolean, label: String): Modifier = this
 
 @Composable
 internal fun SpeedDialSection(
@@ -192,11 +170,12 @@ internal fun SpeedDialSection(
                             } else {
                                 val globalIndex = pageIndex * pageSize + itemOffset
                                 val isCurrent = playing && currentMediaId == song.id
-                                ElevatedCard(
+                                Card(
                                     shape = thumbnailShape,
-                                    colors = CardDefaults.elevatedCardColors(
+                                    colors = CardDefaults.cardColors(
                                         containerColor = colorPalette.background1
                                     ),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .aspectRatio(1f)
@@ -702,14 +681,9 @@ internal fun LocalSongsSection(
                 }
             }
         } else {
-            val snapLayoutInfoProvider = rememberSnapLayoutInfo(
-                lazyGridState = gridState,
-                positionInLayout = { layoutSize, itemSize -> layoutSize * widthFactor / 2f - itemSize / 2f }
-            )
             LazyHorizontalGrid(
                 state = gridState,
                 rows = GridCells.Fixed(4),
-                flingBehavior = rememberSnapFlingBehavior(snapLayoutInfoProvider),
                 contentPadding = endPaddingValues,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -752,14 +726,9 @@ private fun RemoteSongsGrid(
     modifier: Modifier = Modifier
 ) {
     val gridState = rememberLazyGridState()
-    val snapLayoutInfoProvider = rememberSnapLayoutInfo(
-        lazyGridState = gridState,
-        positionInLayout = { layoutSize, itemSize -> layoutSize * widthFactor / 2f - itemSize / 2f }
-    )
     LazyHorizontalGrid(
         state = gridState,
         rows = GridCells.Fixed(3),
-        flingBehavior = rememberSnapFlingBehavior(snapLayoutInfoProvider),
         contentPadding = endPaddingValues,
         modifier = modifier
             .fillMaxWidth()

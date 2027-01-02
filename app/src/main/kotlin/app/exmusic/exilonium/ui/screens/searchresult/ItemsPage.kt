@@ -11,7 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -105,7 +105,7 @@ inline fun <T : Innertube.Item> ItemsPage(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues(),
             modifier = Modifier.fillMaxSize()
         ) {

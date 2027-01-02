@@ -3,6 +3,14 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature
+        android:glEsVersion="0x30000"
+        android:required="true" />
+
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:required="false" />
+
+    <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
 
@@ -32,6 +40,7 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
@@ -50,8 +59,10 @@
     </queries>
 
     <application
-        android:name=".MainApplication"
+        android:name="app.exmusic.exilonium.MainApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@mipmap/ic_banner"
         android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
         android:enableOnBackInvokedCallback="true"
@@ -59,13 +70,17 @@
         android:icon="@mipmap/ic_launcher_round"
         android:label="${appName}"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:supportsRtl="false"
+        android:supportsRtl="true"
         android:theme="@style/Theme.eXMusic.NoActionBar"
         android:appCategory="audio"
         tools:ignore="UnusedAttribute,CredManMissingDal,CredentialDependency">
 
+        <meta-data
+            android:name="com.huawei.hms.client.appid"
+            android:value="${huaweiAppId}" />
+
         <activity
-            android:name=".MainActivity"
+            android:name="app.exmusic.exilonium.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.eXMusic.NoActionBar"
@@ -75,7 +90,7 @@
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <action android:name="android.intent.action.MUSIC_PLAYER" /> <!-- Not a real action, but apparently some apps query for this -->
+                <action android:name="android.intent.action.MUSIC_PLAYER" /> <!-- Compatibility action queried by some music apps. -->
 
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.APP_MUSIC" />
@@ -167,6 +182,13 @@
             </intent-filter>
 
             <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="exmusic" android:host="spotify-callback" />
+            </intent-filter>
+
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -179,8 +201,14 @@
         </activity>
 
         <service
-            android:name=".service.PlayerService"
+            android:name="app.exmusic.exilonium.ui.components.themed.LocalTagEditorWorkerService"
             android:exported="false"
+            android:process=":tag_editor" />
+
+        <service
+            android:name="app.exmusic.exilonium.service.PlayerService"
+            android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback">
 
             <intent-filter>
@@ -194,7 +222,7 @@
         </service>
 
         <receiver
-            android:name=".service.PlayerService$NotificationActionReceiver"
+            android:name="app.exmusic.exilonium.service.PlayerService$NotificationActionReceiver"
             android:exported="true"
             tools:ignore="ExportedReceiver,Instantiatable" />
 
@@ -208,7 +236,7 @@
         </receiver>
 
         <service
-            android:name=".service.PlayerMediaBrowserService"
+            android:name="app.exmusic.exilonium.service.PlayerMediaBrowserService"
             android:enabled="false"
             android:exported="true"
             tools:ignore="ExportedService">
@@ -224,7 +252,7 @@
         </service>
 
         <receiver
-            android:name=".service.PlayerService$NotificationDismissReceiver"
+            android:name="app.exmusic.exilonium.service.PlayerService$NotificationDismissReceiver"
             android:exported="false" />
 
         <meta-data
@@ -248,7 +276,7 @@
         </provider>
 
         <service
-            android:name=".service.PrecacheService"
+            android:name="app.exmusic.exilonium.service.PrecacheService"
             android:exported="false"
             android:foregroundServiceType="dataSync">
 

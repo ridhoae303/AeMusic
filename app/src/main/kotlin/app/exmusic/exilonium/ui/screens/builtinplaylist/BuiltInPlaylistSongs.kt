@@ -14,12 +14,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import app.exmusic.compose.persist.persistList
@@ -44,10 +49,13 @@ import app.exmusic.exilonium.Database
 import app.exmusic.exilonium.LocalPlayerAwareWindowInsets
 import app.exmusic.exilonium.LocalPlayerServiceBinder
 import app.exmusic.exilonium.R
+import app.exmusic.exilonium.models.EventMediaType
 import app.exmusic.exilonium.models.Song
 import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.query
 import app.exmusic.exilonium.service.isLocal
+import app.exmusic.exilonium.service.PrecacheService
+import app.exmusic.exilonium.service.downloadState
 import app.exmusic.exilonium.ui.components.LocalMenuState
 import app.exmusic.exilonium.ui.components.screenBackground
 import app.exmusic.exilonium.ui.components.themed.FloatingActionsContainerWithScrollToTop
@@ -68,12 +76,14 @@ import app.exmusic.exilonium.utils.playingSong
 import app.exmusic.exilonium.utils.semiBold
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.cancellable
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -84,6 +94,7 @@ fun BuiltInPlaylistSongs(
 ) = with(DataPreferences) {
     val (colorPalette, typography) = LocalAppearance.current
     val binder = LocalPlayerServiceBinder.current
+    val context = LocalContext.current
     val menuState = LocalMenuState.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -92,6 +103,7 @@ fun BuiltInPlaylistSongs(
 
     var songs by persistList<Song>("${builtInPlaylist.name}/songs")
     var historySections by remember { mutableStateOf<Map<String, List<Song>>>(emptyMap()) }
+    var historyMediaTypes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     var sortBy by rememberSaveable(stateSaver = enumSaver()) { mutableStateOf(SongSortBy.DateAdded) }
     var sortOrder by rememberSaveable(stateSaver = enumSaver()) { mutableStateOf(SortOrder.Descending) }
@@ -103,15 +115,15 @@ fun BuiltInPlaylistSongs(
                 sortOrder = sortOrder
             )
 
-            BuiltInPlaylist.Offline ->
-                Database
-                    .songsWithContentLength(
-                        sortBy = sortBy,
-                        sortOrder = sortOrder
-                    )
-                    .map { songs ->
-                        songs.filter { binder?.isCached(it) ?: false }.map { it.song }
-                    }
+            BuiltInPlaylist.Offline -> combine(
+                flow = Database.songsWithContentLength(
+                    sortBy = sortBy,
+                    sortOrder = sortOrder
+                ),
+                flow2 = downloadState
+            ) { availableSongs, _ ->
+                availableSongs.filter { binder?.isCached(it) ?: false }.map { it.song }
+            }
 
             BuiltInPlaylist.Top -> combine(
                 flow = topListPeriodProperty.stateFlow,
@@ -131,6 +143,24 @@ fun BuiltInPlaylistSongs(
             }
 
             BuiltInPlaylist.History -> Database.events().map { events ->
+                val eventsBySong = events.groupBy { it.song.id }
+                val unresolvedMediaIds = eventsBySong.filterValues { records ->
+                    records.none { it.event.mediaType == EventMediaType.SONG || it.event.mediaType == EventMediaType.VIDEO }
+                }.keys.toList()
+                val legacyWrapperTypes = if (unresolvedMediaIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        unresolvedMediaIds.chunked(500).flatMap { ids -> Database.wrapperPlaybackFor(ids) }
+                    }.distinctBy { it.mediaId }.associate { it.mediaId to it.mediaType }
+                }
+                historyMediaTypes = eventsBySong.mapValues { (mediaId, records) ->
+                    records.firstOrNull {
+                        it.event.mediaType == EventMediaType.SONG || it.event.mediaType == EventMediaType.VIDEO
+                    }?.event?.mediaType
+                        ?: legacyWrapperTypes[mediaId]
+                        ?: EventMediaType.SONG
+                }
                 val now = System.currentTimeMillis()
                 historySections = events
                     .groupBy {
@@ -148,11 +178,34 @@ fun BuiltInPlaylistSongs(
 
     val lazyListState = rememberLazyListState()
 
+    fun mediaItemFor(song: Song) = when (builtInPlaylist) {
+        BuiltInPlaylist.History -> song.asMediaItem(historyMediaTypes[song.id] ?: EventMediaType.SONG)
+        BuiltInPlaylist.Offline -> song.asMediaItem(binder?.offlineMediaType(song.id) ?: EventMediaType.SONG)
+        else -> song.asMediaItem
+    }
+
     val (currentMediaId, playing) = playingSong(binder)
 
+    var isSelectingOffline by rememberSaveable { mutableStateOf(false) }
+    var selectedOfflineIds by remember { mutableStateOf(setOf<String>()) }
+    var showDeleteDownloadsDialog by rememberSaveable { mutableStateOf(false) }
+
     val removeFromCache: (Song) -> Unit = { song ->
-        binder?.cache?.removeResource(song.id)
+        binder?.removeOfflineCache(song.id)
+        PrecacheService.removeOfflineDownloads(context, song.id)
         songs = songs.filterNot { it.id == song.id }.toImmutableList()
+    }
+
+    val deleteSelectedDownloads: () -> Unit = {
+        val targets = songs.filter { it.id in selectedOfflineIds && !it.isLocal }
+        targets.forEach { song ->
+            binder?.removeOfflineCache(song.id)
+            PrecacheService.removeOfflineDownloads(context, song.id)
+        }
+        val removedIds = targets.mapTo(hashSetOf()) { it.id }
+        songs = songs.filterNot { it.id in removedIds }.toImmutableList()
+        selectedOfflineIds = emptySet()
+        isSelectingOffline = false
     }
 
     val removeFromHistory: (Song) -> Unit = { song ->
@@ -178,7 +231,7 @@ fun BuiltInPlaylistSongs(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues(),
             modifier = Modifier
                 .background(colorPalette.screenBackground)
@@ -207,14 +260,49 @@ fun BuiltInPlaylistSongs(
                         text = stringResource(R.string.enqueue),
                         enabled = songs.isNotEmpty(),
                         onClick = {
-                            binder?.player?.enqueue(songs.map(Song::asMediaItem))
+                            binder?.player?.enqueue(songs.map(::mediaItemFor))
                         }
                     )
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (builtInPlaylist != BuiltInPlaylist.Offline) PlaylistDownloadIcon(
-                        songs = songs.map(Song::asMediaItem).toImmutableList()
+                    if (builtInPlaylist == BuiltInPlaylist.Offline && songs.isNotEmpty()) {
+                        val deletableIds = remember(songs) {
+                            songs.filterNot { it.isLocal }.mapTo(hashSetOf()) { it.id }
+                        }
+                        if (isSelectingOffline) {
+                            val allSelected = deletableIds.isNotEmpty() && selectedOfflineIds.containsAll(deletableIds)
+                            SecondaryTextButton(
+                                text = stringResource(
+                                    if (allSelected) R.string.deselect_all else R.string.select_all
+                                ),
+                                onClick = {
+                                    selectedOfflineIds = if (allSelected) emptySet() else deletableIds
+                                }
+                            )
+                            SecondaryTextButton(
+                                text = stringResource(R.string.delete),
+                                enabled = selectedOfflineIds.isNotEmpty(),
+                                onClick = { showDeleteDownloadsDialog = true }
+                            )
+                            SecondaryTextButton(
+                                text = stringResource(R.string.cancel),
+                                onClick = {
+                                    isSelectingOffline = false
+                                    selectedOfflineIds = emptySet()
+                                }
+                            )
+                        } else if (deletableIds.isNotEmpty()) {
+                            SecondaryTextButton(
+                                text = stringResource(R.string.delete_downloads),
+                                onClick = {
+                                    isSelectingOffline = true
+                                    selectedOfflineIds = emptySet()
+                                }
+                            )
+                        }
+                    } else if (builtInPlaylist != BuiltInPlaylist.Offline) PlaylistDownloadIcon(
+                        songs = songs.map(::mediaItemFor).toImmutableList()
                     )
 
                     if (builtInPlaylist.sortable) HeaderSongSortBy(
@@ -280,25 +368,33 @@ fun BuiltInPlaylistSongs(
                                             )
 
                                             BuiltInPlaylist.History -> NonQueuedMediaItemMenu(
-                                                mediaItem = song.asMediaItem,
+                                                mediaItem = mediaItemFor(song),
                                                 onDismiss = menuState::hide,
                                                 onRemoveFromHistory = { removeFromHistory(song) }
                                             )
 
                                             BuiltInPlaylist.Favorites,
                                             BuiltInPlaylist.Top -> NonQueuedMediaItemMenu(
-                                                mediaItem = song.asMediaItem,
+                                                mediaItem = mediaItemFor(song),
                                                 onDismiss = menuState::hide
                                             )
                                         }
                                     }
                                 },
                                 onClick = {
-                                    binder?.stopRadio()
-                                    binder?.player?.forcePlayAtIndex(
-                                        items = sectionSongs.map(Song::asMediaItem),
-                                        index = index
-                                    )
+                                    if (builtInPlaylist == BuiltInPlaylist.Offline && isSelectingOffline && !song.isLocal) {
+                                        selectedOfflineIds = if (song.id in selectedOfflineIds) {
+                                            selectedOfflineIds - song.id
+                                        } else {
+                                            selectedOfflineIds + song.id
+                                        }
+                                    } else {
+                                        binder?.stopRadio()
+                                        binder?.player?.forcePlayAtIndex(
+                                            items = sectionSongs.map(::mediaItemFor),
+                                            index = index
+                                        )
+                                    }
                                 }
                             )
                             .animateItem(),
@@ -306,12 +402,26 @@ fun BuiltInPlaylistSongs(
                         index = if (builtInPlaylist == BuiltInPlaylist.Top) index else null,
                         thumbnailSize = Dimensions.thumbnails.song,
                         isPlaying = playing && currentMediaId == song.id,
+                        trailingContent = if (builtInPlaylist == BuiltInPlaylist.Offline && isSelectingOffline && !song.isLocal) {
+                            {
+                                Checkbox(
+                                    checked = song.id in selectedOfflineIds,
+                                    onCheckedChange = { checked ->
+                                        selectedOfflineIds = if (checked) {
+                                            selectedOfflineIds + song.id
+                                        } else {
+                                            selectedOfflineIds - song.id
+                                        }
+                                    }
+                                )
+                            }
+                        } else null,
                         onSwipeLeftSecondary = when (builtInPlaylist) {
                             BuiltInPlaylist.History -> {
                                 { removeFromHistory(song) }
                             }
 
-                            BuiltInPlaylist.Offline -> if (!song.isLocal) {
+                            BuiltInPlaylist.Offline -> if (!song.isLocal && !isSelectingOffline) {
                                 { removeFromCache(song) }
                             } else null
 
@@ -327,6 +437,30 @@ fun BuiltInPlaylistSongs(
             label = ""
         )
 
+        if (showDeleteDownloadsDialog) {
+            val count = selectedOfflineIds.size
+            AlertDialog(
+                onDismissRequest = { showDeleteDownloadsDialog = false },
+                title = { Text(stringResource(R.string.delete_downloads_confirm_title)) },
+                text = { Text(stringResource(R.string.delete_downloads_confirm_message, count)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteDownloadsDialog = false
+                            deleteSelectedDownloads()
+                        }
+                    ) {
+                        Text(stringResource(R.string.delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteDownloadsDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            )
+        }
+
         ThemedSnackbarHost(hostState = snackbarHostState)
 
         FloatingActionsContainerWithScrollToTop(
@@ -337,7 +471,7 @@ fun BuiltInPlaylistSongs(
                 if (songs.isEmpty()) return@FloatingActionsContainerWithScrollToTop
                 binder?.stopRadio()
                 binder?.player?.forcePlayFromBeginning(
-                    songs.shuffled().map(Song::asMediaItem)
+                    songs.shuffled().map(::mediaItemFor)
                 )
             }
         )

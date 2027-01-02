@@ -17,30 +17,44 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import java.io.EOFException
+import java.io.IOException
 import kotlin.math.pow
 
 class RangeHandlerDataSourceFactory(private val parent: DataSource.Factory) : DataSource.Factory {
     class Source(private val parent: DataSource) : DataSource by parent {
-        override fun open(dataSpec: DataSpec) = runCatching {
-            parent.open(dataSpec)
-        }.getOrElse { e ->
-            if (
-                e.findCause<EOFException>() != null ||
-                e.findCause<InvalidResponseCodeException>()?.responseCode == 416
-            ) parent.open(
-                dataSpec
-                    .buildUpon()
-                    // Retry unbounded: drop the range that the server would not serve, but keep
-                    // every other header, since the stream is bound to the client that asked for it
-                    .setHttpRequestHeaders(
-                        dataSpec.httpRequestHeaders.filterNot {
-                            it.key.equals("range", ignoreCase = true)
-                        }
-                    )
-                    .setLength(C.LENGTH_UNSET.toLong())
-                    .build()
-            )
-            else throw e
+        override fun open(dataSpec: DataSpec): Long {
+            try {
+                return parent.open(dataSpec)
+            } catch (error: IOException) {
+                val isEof = error.findCause<EOFException>() != null
+                val isRangeNotSatisfiable =
+                    error.findCause<InvalidResponseCodeException>()?.responseCode == 416
+                if (!isEof && !isRangeNotSatisfiable) throw error
+
+                // A failed open may leave a connection allocated. Close it before the one retry.
+                runCatching { parent.close() }
+
+                // A 416 at a non-zero offset is not safely recoverable: dropping the HTTP Range
+                // header would not reset DataSpec.position, and treating it as EOF could truncate
+                // a precached file. Only retry a full-resource request from byte zero.
+                if (isRangeNotSatisfiable && dataSpec.position != 0L) throw error
+
+                val retrySpec = if (isRangeNotSatisfiable) {
+                    dataSpec.buildUpon()
+                        .setPosition(0L)
+                        .setLength(C.LENGTH_UNSET.toLong())
+                        .setHttpRequestHeaders(
+                            dataSpec.httpRequestHeaders.filterNot {
+                                it.key.equals("range", ignoreCase = true)
+                            }
+                        )
+                        .build()
+                } else {
+                    // A transient EOF can be retried once with the exact original byte range.
+                    dataSpec
+                }
+                return parent.open(retrySpec)
+            }
         }
 
         override fun getResponseHeaders(): Map<String, List<String>> = parent.responseHeaders
@@ -56,7 +70,12 @@ class CatchingDataSourceFactory(
         override fun open(dataSpec: DataSpec) = runCatching {
             parent.open(dataSpec)
         }.getOrElse { ex ->
-            ex.printStackTrace()
+            val mediaKey = dataSpec.key?.substringBefore('|') ?: "unknown"
+            Log.e(
+                "PlaybackDataSource",
+                "Unable to open media $mediaKey at byte ${dataSpec.position}",
+                ex
+            )
 
             if (ex is PlaybackException) throw ex
             else throw PlaybackException(
@@ -84,18 +103,18 @@ class FallbackDataSourceFactory(
 
         override fun open(dataSpec: DataSpec): Long {
             active = null
-            return runCatching {
-                parent.open(dataSpec).also { active = parent }
-            }.getOrElse { ex ->
-                ex.printStackTrace()
-
-                val fb = fallback.createDataSource()
-                runCatching {
-                    fb.open(dataSpec).also { active = fb }
-                }.getOrElse { fallbackEx ->
-                    fallbackEx.printStackTrace()
-                    runCatching { fb.close() }.let { }
-                    throw ex
+            try {
+                return parent.open(dataSpec).also { active = parent }
+            } catch (upstreamError: IOException) {
+                // Failed opens can still hold a socket or file descriptor.
+                runCatching { parent.close() }
+                val fallbackSource = fallback.createDataSource()
+                try {
+                    return fallbackSource.open(dataSpec).also { active = fallbackSource }
+                } catch (fallbackError: IOException) {
+                    runCatching { fallbackSource.close() }
+                    upstreamError.addSuppressed(fallbackError)
+                    throw upstreamError
                 }
             }
         }
@@ -180,7 +199,6 @@ class RetryingDataSourceFactory(
     override fun createDataSource() = Source(parent.createDataSource())
 }
 
-// TODO: fix this mess
 inline fun <reified T : Throwable> DataSource.Factory.retryIf(
     maxRetries: Int = 5,
     printStackTrace: Boolean = false,
@@ -282,13 +300,30 @@ class ChunkedDataSourceFactory(
         }
 
         private fun advanceChunk(): Boolean {
+            val previousChunkBytes = chunkBytesRead
             upstream.close()
-            return runCatching {
+            return try {
                 openNextChunk()
                 true
-            }.getOrElse { e ->
-                if (e.findCause<InvalidResponseCodeException>()?.responseCode == 416) false
-                else throw e
+            } catch (error: InvalidResponseCodeException) {
+                // Some range servers omit the total length on a 206 response. When the next
+                // range is rejected, accept EOF only if the 416 response itself proves that
+                // the current offset is at (or beyond) the resource's actual end. Without that
+                // proof we keep the failure, so a truncated transfer is never marked complete.
+                val responseLength = error.headerFields.entries
+                    .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+                    ?.value?.firstOrNull()
+                    ?.substringAfter('/')
+                    ?.toLongOrNull()
+                if (
+                    error.responseCode == 416 && previousChunkBytes > 0L &&
+                    responseLength != null && currentPos >= responseLength
+                ) {
+                    totalLength = responseLength
+                    false
+                } else {
+                    throw error
+                }
             }
         }
     }
@@ -297,7 +332,7 @@ class ChunkedDataSourceFactory(
 private val sharedHttpDataSourceFactory by lazy {
     DefaultHttpDataSource.Factory()
         .setConnectTimeoutMs(16000)
-        .setReadTimeoutMs(8000)
+        .setReadTimeoutMs(20_000)
         .setUserAgent("Mozilla/5.0 (Windows NT 10.0; rv:91.0) Gecko/20100101 Firefox/91.0")
 }
 

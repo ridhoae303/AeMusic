@@ -1,5 +1,18 @@
 @file:Suppress("UnstableApiUsage")
 
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+        maven("https://developer.huawei.com/repo/")
+    }
+}
+
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 dependencyResolutionManagement {
@@ -8,23 +21,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://developer.huawei.com/repo/")
         maven("https://jitpack.io")
         maven("https://git.bartoostveen.nl/api/packages/bart/maven")
     }
-}
-
-pluginManagement {
-    resolutionStrategy {
-        repositories {
-            google()
-            mavenCentral()
-            gradlePluginPortal()
-        }
-    }
-}
-
-plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
 rootProject.name = "exmusic"
@@ -37,6 +37,7 @@ include(":core:ui")
 include(":compose:persist")
 include(":compose:preferences")
 include(":compose:routing")
+include(":compose:reordering")
 include(":ktor-client-brotli")
 include(":providers:common")
 include(":providers:github")

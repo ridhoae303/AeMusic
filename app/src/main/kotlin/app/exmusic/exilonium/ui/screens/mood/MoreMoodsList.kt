@@ -11,7 +11,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -52,7 +52,7 @@ fun MoreMoodsList(
     val (colorPalette, typography) = LocalAppearance.current
     val windowInsets = LocalPlayerAwareWindowInsets.current
 
-    val endPaddingValues = windowInsets.only(WindowInsetsSides.End).asPaddingValues()
+    val endPaddingValues = windowInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
 
     val sectionTextModifier = Modifier
         .padding(horizontal = 16.dp)
@@ -80,7 +80,7 @@ fun MoreMoodsList(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         contentPadding = windowInsets
-            .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+            .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
             .asPaddingValues(),
         modifier = modifier
             .background(colorPalette.screenBackground)

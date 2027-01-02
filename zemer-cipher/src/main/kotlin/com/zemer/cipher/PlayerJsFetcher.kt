@@ -86,7 +86,7 @@ object PlayerJsFetcher {
 
             Pair(playerJs, hash)
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "getPlayerJs exception: ${e.message}")
+            Timber.tag(TAG).e("getPlayerJs failed (${e.javaClass.simpleName})")
             null
         }
     }
@@ -129,7 +129,7 @@ object PlayerJsFetcher {
                 }
                 Timber.tag(TAG).d("Cache invalidated")
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to invalidate cache: ${e.message}")
+                Timber.tag(TAG).e("Failed to invalidate cache (${e.javaClass.simpleName})")
             }
         }
     }
@@ -143,7 +143,7 @@ object PlayerJsFetcher {
         return try {
             parseHashEntry(hashFile.readText(), System.currentTimeMillis(), CACHE_TTL_MS)
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Error reading cached hash: ${e.message}")
+            Timber.tag(TAG).e("Error reading cached hash (${e.javaClass.simpleName})")
             null
         }
     }
@@ -176,7 +176,7 @@ object PlayerJsFetcher {
 
             return Pair(playerJs, hash)
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Error reading cache: ${e.message}")
+            Timber.tag(TAG).e("Error reading cache (${e.javaClass.simpleName})")
             return null
         }
     }
@@ -194,7 +194,7 @@ object PlayerJsFetcher {
                 PlayerConfigStore.writeAtomic(getCacheFile(hash), playerJs)
                 PlayerConfigStore.writeAtomic(getHashFile(), "$hash\n${System.currentTimeMillis()}")
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Error writing cache: ${e.message}")
+                Timber.tag(TAG).e("Error writing cache (${e.javaClass.simpleName})")
             }
         }
     }

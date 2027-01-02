@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,13 +39,17 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SnapshotMutationPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
@@ -105,7 +110,10 @@ import app.exmusic.exilonium.ui.components.BottomSheetState
 import app.exmusic.exilonium.ui.components.LocalMenuState
 import app.exmusic.exilonium.ui.components.rememberBottomSheetState
 import app.exmusic.exilonium.ui.components.themed.BaseMediaItemMenu
+import app.exmusic.exilonium.ui.components.themed.DefaultDialog
+import app.exmusic.exilonium.ui.components.themed.DialogTextButton
 import app.exmusic.exilonium.ui.components.themed.IconButton
+import app.exmusic.exilonium.ui.components.themed.LikeMilestoneConfettiEffect
 import app.exmusic.exilonium.ui.components.themed.SecondaryTextButton
 import app.exmusic.exilonium.ui.components.themed.SliderDialog
 import app.exmusic.exilonium.ui.components.themed.SliderDialogBody
@@ -125,7 +133,7 @@ import app.exmusic.exilonium.utils.performDragEndHaptic
 import app.exmusic.exilonium.utils.performDragStartHaptic
 import app.exmusic.exilonium.utils.performToggleHaptic
 import app.exmusic.exilonium.utils.positionAndDurationState
-import app.exmusic.exilonium.utils.rememberEqualizerLauncher
+import app.exmusic.exilonium.ui.screens.equalizerRoute
 import app.exmusic.exilonium.utils.rememberHapticFeedback
 import app.exmusic.exilonium.utils.rememberPipHandler
 import app.exmusic.exilonium.utils.seamlessPlay
@@ -138,7 +146,7 @@ import app.exmusic.providers.innertube.models.NavigationEndpoint
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlin.math.absoluteValue
+import kotlinx.coroutines.flow.map
 import kotlin.math.roundToLong
 
 @Composable
@@ -154,6 +162,25 @@ fun Player(
     val menuState = LocalMenuState.current
     val (colorPalette, typography, thumbnailCornerSize) = LocalAppearance.current
     val binder = LocalPlayerServiceBinder.current
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    var likeMilestoneTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        var previousCount: Int? = null
+        Database.favorites()
+            .map { it.size }
+            .distinctUntilChanged()
+            .collect { count ->
+                val previous = previousCount
+                val reachedMilestone = count == 1 ||
+                    (count in 10..100 && count % 10 == 0) ||
+                    (count > 100 && count % 100 == 0)
+                if (previous != null && count > previous && reachedMilestone) {
+                    likeMilestoneTrigger++
+                }
+                previousCount = count
+            }
+    }
 
     val pipHandler = rememberPipHandler()
 
@@ -243,6 +270,30 @@ fun Player(
             val currentDuration by rememberUpdatedState(positionAndDuration.value.second)
             val currentBinder by rememberUpdatedState(binder)
             val currentHapticFeedback by rememberUpdatedState(rememberHapticFeedback())
+            val currentMediaId by rememberUpdatedState(activeMediaItem?.mediaId)
+            val currentLoopEnabled by rememberUpdatedState(
+                lockDurationEnabled && lockDurationMediaId == activeMediaItem?.mediaId
+            )
+            val currentLoopStart by rememberUpdatedState(lockDurationStartMs)
+            val currentLoopEnd by rememberUpdatedState(lockDurationEndMs)
+
+            fun currentLoopRange(duration: Long): LongRange? {
+                if (duration <= 0L || !currentLoopEnabled || currentMediaId.isNullOrBlank()) {
+                    return null
+                }
+                val start = currentLoopStart.coerceIn(0L, duration - 1L)
+                val end = currentLoopEnd.coerceIn(start + 1L, duration)
+                return start..end
+            }
+
+            fun clampScrubPosition(position: Long, duration: Long): Long {
+                if (duration <= 0L) return 0L
+                val loopRange = currentLoopRange(duration) ?: return position.coerceIn(0L, duration)
+                return position.coerceIn(loopRange.first, loopRange.last)
+            }
+
+            fun scrubProgressFraction(position: Long, duration: Long): Float =
+                if (duration <= 0L) 0f else (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -268,9 +319,7 @@ fun Player(
                             color = colorPalette.collapsedPlayerProgressBar,
                             topLeft = Offset.Zero,
                             size = Size(
-                                width = runCatching {
-                                    size.width * (activePos.toFloat() / duration.absoluteValue)
-                                }.getOrElse { 0f },
+                                width = scrubProgressFraction(activePos, duration) * size.width,
                                 height = size.height
                             )
                         )
@@ -279,14 +328,14 @@ fun Player(
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 if (currentDuration > 0L) {
-                                    scrubPosition = currentPosition.coerceIn(0L, currentDuration)
+                                    scrubPosition = clampScrubPosition(currentPosition, currentDuration)
                                     scrubbing = true
                                     currentHapticFeedback.performDragStartHaptic()
                                 }
                             },
                             onDragEnd = {
                                 if (scrubbing) {
-                                    currentBinder?.player?.seekTo(scrubPosition)
+                                    currentBinder?.player?.seekTo(clampScrubPosition(scrubPosition, currentDuration))
                                     currentHapticFeedback.performDragEndHaptic()
                                     scrubbing = false
                                 }
@@ -295,7 +344,7 @@ fun Player(
                         ) { _, dragAmount ->
                             if (!scrubbing || currentDuration <= 0L) return@detectDragGesturesAfterLongPress
                             val delta = ((dragAmount.x / size.width) * currentDuration).roundToLong()
-                            scrubPosition = (scrubPosition + delta).coerceIn(0L, currentDuration)
+                            scrubPosition = clampScrubPosition(scrubPosition + delta, currentDuration)
                         }
                     }
                     .then(innerModifier)
@@ -426,7 +475,6 @@ fun Player(
             }
         }
     ) {
-        var isShowingStatsForNerds by rememberSaveable { mutableStateOf(false) }
         var isShowingLyricsDialog by rememberSaveable { mutableStateOf(false) }
         var hideLyricsControls by rememberSaveable(isShowingLyricsDialog) { mutableStateOf(false) }
         var lockLyricsControls by rememberSaveable { mutableStateOf(false) }
@@ -514,8 +562,6 @@ fun Player(
                 Thumbnail(
                     isShowingLyrics = isShowingLyrics && !isShowingLyricsDialog && lyricsProgress == 0f,
                     onShowLyrics = { if (!isShowingLyricsDialog) isShowingLyrics = it },
-                    isShowingStatsForNerds = isShowingStatsForNerds,
-                    onShowStatsForNerds = { isShowingStatsForNerds = it },
                     onOpenDialog = { isShowingLyricsDialog = true },
                     likedAt = likedAt,
                     setLikedAt = { likedAt = it },
@@ -534,7 +580,9 @@ fun Player(
                             direction = PinchDirection.In,
                             threshold = .95f,
                             onPinch = {
-                                pipHandler.enterPictureInPictureMode()
+                                if (AppearancePreferences.autoPip) {
+                                    pipHandler.enterPictureInPictureMode()
+                                }
                             }
                         )
                 )
@@ -694,6 +742,13 @@ fun Player(
         }
 
         var audioDialogOpen by rememberSaveable { mutableStateOf(false) }
+        var lockDurationDialogOpen by rememberSaveable { mutableStateOf(false) }
+
+        if (lockDurationDialogOpen && binder != null) LockDurationDialog(
+            player = binder.player,
+            mediaId = activeMediaItem?.mediaId.orEmpty(),
+            onDismiss = { lockDurationDialogOpen = false }
+        )
 
         if (audioDialogOpen) SliderDialog(
             onDismiss = { audioDialogOpen = false },
@@ -795,7 +850,7 @@ fun Player(
                 if (isNewLayout) IconButton(
                     onClick = { trackLoopEnabled = !trackLoopEnabled },
                     icon = R.drawable.infinite,
-                    enabled = trackLoopEnabled,
+                    color = if (trackLoopEnabled) colorPalette.accent else colorPalette.textSecondary,
                     modifier = Modifier
                         .padding(vertical = 8.dp)
                         .size(20.dp)
@@ -865,6 +920,7 @@ fun Player(
                                     mediaItem = it,
                                     binder = binder,
                                     onShowSpeedDialog = { audioDialogOpen = true },
+                                    onShowLockDurationDialog = { lockDurationDialogOpen = true },
                                     onShowNormalizationDialog = {
                                         boostDialogOpen = true
                                     }.takeIf { volumeNormalization }
@@ -886,6 +942,13 @@ fun Player(
             shape = shape
         )
     }
+
+    if (likeMilestoneTrigger > 0) {
+        LikeMilestoneConfettiEffect(
+            trigger = likeMilestoneTrigger,
+            modifier = Modifier.fillMaxSize().zIndex(100f)
+        )
+    }
 }
 
 @Composable
@@ -895,10 +958,9 @@ private fun PlayerMenu(
     mediaItem: MediaItem,
     onDismiss: () -> Unit,
     onShowSpeedDialog: (() -> Unit)? = null,
+    onShowLockDurationDialog: (() -> Unit)? = null,
     onShowNormalizationDialog: (() -> Unit)? = null
 ) {
-    val launchEqualizer by rememberEqualizerLauncher(audioSessionId = { binder.player.audioSessionId })
-
     BaseMediaItemMenu(
         mediaItem = mediaItem,
         onStartRadio = {
@@ -906,12 +968,192 @@ private fun PlayerMenu(
             binder.player.seamlessPlay(mediaItem)
             binder.setupRadio(NavigationEndpoint.Endpoint.Watch(videoId = mediaItem.mediaId))
         },
-        onGoToEqualizer = launchEqualizer,
+        onGoToEqualizer = {
+            onDismiss()
+            equalizerRoute.global()
+        },
         onShowSleepTimer = {},
         onDismiss = onDismiss,
         onShowSpeedDialog = onShowSpeedDialog,
+        onShowLockDurationDialog = onShowLockDurationDialog,
         onShowNormalizationDialog = onShowNormalizationDialog
     )
+}
+
+@Composable
+private fun LockDurationDialog(
+    player: Player,
+    mediaId: String,
+    onDismiss: () -> Unit
+) {
+    val (palette, typography, _) = LocalAppearance.current
+    val durationMs = player.duration.takeIf { it > 0L } ?: 0L
+    val minimumLoopLengthMs = 500L
+    val isAlreadyEnabled = PlayerPreferences.lockDurationEnabled &&
+        PlayerPreferences.lockDurationMediaId == mediaId
+    val savedStart = PlayerPreferences.lockDurationStartMs
+    val savedEnd = PlayerPreferences.lockDurationEndMs
+    val hasValidSavedRange = isAlreadyEnabled &&
+        savedStart >= 0L &&
+        savedEnd > savedStart &&
+        savedEnd - savedStart >= minimumLoopLengthMs &&
+        savedEnd <= durationMs
+    val initialStart = if (hasValidSavedRange) savedStart else player.currentPosition.coerceIn(
+        0L,
+        (durationMs - minimumLoopLengthMs).coerceAtLeast(0L)
+    )
+    val initialEnd = if (hasValidSavedRange) savedEnd else durationMs
+
+    var startSeconds by rememberSaveable(mediaId) {
+        mutableFloatStateOf(initialStart / 1_000f)
+    }
+    var endSeconds by rememberSaveable(mediaId) {
+        mutableFloatStateOf(initialEnd / 1_000f)
+    }
+
+    DefaultDialog(
+        onDismiss = onDismiss,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        BasicText(
+            text = stringResource(R.string.lock_duration),
+            style = typography.s.semiBold,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
+        BasicText(
+            text = stringResource(R.string.lock_duration_description),
+            style = typography.xs.medium,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+
+        if (durationMs < minimumLoopLengthMs) {
+            BasicText(
+                text = stringResource(R.string.lock_duration_unavailable),
+                style = typography.xs.medium,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                DialogTextButton(
+                    text = stringResource(R.string.done),
+                    primary = true,
+                    onClick = onDismiss
+                )
+            }
+        } else {
+            val minimumGapSeconds = minimumLoopLengthMs / 1_000f
+            val durationSeconds = durationMs / 1_000f
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicText(
+                    text = "${stringResource(R.string.lock_duration_start)}  ${formatAsDuration((startSeconds * 1_000f).toLong())}",
+                    style = typography.xs.medium
+                )
+                BasicText(
+                    text = "${stringResource(R.string.lock_duration_end)}  ${formatAsDuration((endSeconds * 1_000f).toLong())}",
+                    style = typography.xs.medium
+                )
+            }
+            // Compact trim-style preview makes the selected loop region visible at a glance.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(76.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.background2)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val startX = (startSeconds / durationSeconds).coerceIn(0f, 1f) * size.width
+                    val endX = (endSeconds / durationSeconds).coerceIn(0f, 1f) * size.width
+                    val count = 64
+                    val step = size.width / count
+                    for (index in 0 until count) {
+                        val normalized = ((index * 29 + kotlin.math.abs(mediaId.hashCode() % 31)) % 37) / 37f
+                        val amplitude = (0.18f + normalized * 0.72f) * size.height
+                        val x = index * step + step / 2f
+                        val active = x in startX..endX
+                        drawLine(
+                            color = if (active) palette.accent else palette.textDisabled.copy(alpha = 0.55f),
+                            start = Offset(x, (size.height - amplitude) / 2f),
+                            end = Offset(x, (size.height + amplitude) / 2f),
+                            strokeWidth = (step * 0.48f).coerceAtLeast(1.dp.toPx()),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                    }
+                    drawLine(palette.accent, Offset(startX, 0f), Offset(startX, size.height), 2.dp.toPx())
+                    drawLine(palette.accent, Offset(endX, 0f), Offset(endX, size.height), 2.dp.toPx())
+                }
+            }
+            RangeSlider(
+                value = startSeconds..endSeconds,
+                onValueChange = { range ->
+                    val startDelta = kotlin.math.abs(range.start - startSeconds)
+                    val endDelta = kotlin.math.abs(range.endInclusive - endSeconds)
+                    if (startDelta >= endDelta) {
+                        startSeconds = range.start.coerceIn(
+                            0f,
+                            (endSeconds - minimumGapSeconds).coerceAtLeast(0f)
+                        )
+                    } else {
+                        endSeconds = range.endInclusive.coerceIn(
+                            (startSeconds + minimumGapSeconds).coerceAtMost(durationSeconds),
+                            durationSeconds
+                        )
+                    }
+                },
+                valueRange = 0f..durationSeconds,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (isAlreadyEnabled) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    OutlinedButton(
+                        onClick = {
+                            PlayerPreferences.lockDurationEnabled = false
+                            PlayerPreferences.lockDurationStartMs = 0L
+                            PlayerPreferences.lockDurationEndMs = 0L
+                            PlayerPreferences.lockDurationMediaId = ""
+                            onDismiss()
+                        }
+                    ) {
+                        Text(stringResource(R.string.lock_duration_disable))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DialogTextButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = onDismiss
+                )
+                DialogTextButton(
+                    text = stringResource(
+                        if (isAlreadyEnabled) R.string.lock_duration_update
+                        else R.string.lock_duration_enable
+                    ),
+                    primary = true,
+                    onClick = {
+                        val startMs = (startSeconds * 1_000f).toLong().coerceIn(0L, durationMs)
+                        val endMs = (endSeconds * 1_000f).toLong().coerceIn(startMs + minimumLoopLengthMs, durationMs)
+                        PlayerPreferences.lockDurationStartMs = startMs
+                        PlayerPreferences.lockDurationEndMs = endMs
+                        PlayerPreferences.lockDurationMediaId = mediaId
+                        PlayerPreferences.lockDurationEnabled = true
+                        player.seekTo(startMs)
+                        onDismiss()
+                    }
+                )
+            }
+        }
+    }
 }
 
 private fun onDismiss(binder: PlayerService.Binder) {

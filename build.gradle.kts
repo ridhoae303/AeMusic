@@ -10,6 +10,7 @@ plugins {
     alias(libs.plugins.android.lint) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.chaquo) apply false
+    alias(libs.plugins.agcp) apply false
     alias(libs.plugins.detekt)
 }
 
@@ -23,7 +24,7 @@ val topLevelLibs = libs
 
 allprojects {
     group = "app.exmusic"
-    version = "1.9.0"
+    version = "1.9.2"
 
     apply(plugin = "dev.detekt")
 
@@ -42,7 +43,6 @@ allprojects {
 
     dependencies {
         detektPlugins(topLevelLibs.detekt.compose)
-        detektPlugins(topLevelLibs.detekt.formatting)
     }
 }
 

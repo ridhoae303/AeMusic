@@ -3,8 +3,10 @@ package app.exmusic.core.data.utils
 inline val String.version
     get() = Version(
         removePrefix("v")
-            .split(".")
-            .mapNotNull { it.toIntOrNull() }
+            .split(".", limit = 3)
+            .mapNotNull { component ->
+                component.takeWhile { it.isDigit() }.toIntOrNull()
+            }
     )
 
 @JvmInline

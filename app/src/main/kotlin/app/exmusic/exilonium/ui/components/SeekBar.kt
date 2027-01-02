@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,9 +98,35 @@ fun SeekBar(
     alwaysShowDuration: Boolean = false,
     scrubberRadius: Dp = 6.dp,
     style: PlayerPreferences.SeekBarStyle = PlayerPreferences.seekBarStyle,
-    range: ClosedRange<Long> = 0L..media.duration
+    range: ClosedRange<Long>? = null
 ) {
-    var scrubbingPosition by remember(media) { mutableStateOf<Long?>(null) }
+    val timelineRange = 0L..media.duration.coerceAtLeast(0L)
+    val isLoopSegmentActive = range == null &&
+        PlayerPreferences.lockDurationEnabled &&
+        PlayerPreferences.lockDurationMediaId == media.id
+    val seekRange = range ?: run {
+        val duration = media.duration
+        if (duration <= 0L) {
+            0L..0L
+        } else if (
+            PlayerPreferences.lockDurationEnabled &&
+            PlayerPreferences.lockDurationMediaId == media.id
+        ) {
+            val start = PlayerPreferences.lockDurationStartMs.coerceIn(0L, duration - 1L)
+            val end = PlayerPreferences.lockDurationEndMs.coerceIn(start + 1L, duration)
+            start..end
+        } else {
+            timelineRange
+        }
+    }.let { selected ->
+        if (media.duration <= 0L) 0L..0L else {
+            val start = selected.start.coerceIn(0L, media.duration - 1L)
+            val end = selected.endInclusive.coerceIn(start + 1L, media.duration)
+            start..end
+        }
+    }
+
+    var scrubbingPosition by remember(media, seekRange) { mutableStateOf<Long?>(null) }
     var pendingSeekTarget by remember(media) { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(position, pendingSeekTarget) {
@@ -113,7 +139,7 @@ fun SeekBar(
         }
     }
 
-    val effectiveTarget = (scrubbingPosition ?: pendingSeekTarget ?: position).coerceInOrStart(range)
+    val effectiveTarget = (scrubbingPosition ?: pendingSeekTarget ?: position).coerceInOrStart(seekRange)
     val animatedPosition by animateFloatAsState(
         targetValue = effectiveTarget.toFloat(),
         label = ""
@@ -130,7 +156,7 @@ fun SeekBar(
         }
     }
 
-    val bufferedFraction = range.fractionOf(binder.player.bufferedPosition)
+    val bufferedFraction = timelineRange.fractionOf(binder.player.bufferedPosition)
     var diskCachedFraction by remember(media.id) {
         mutableFloatStateOf(if (media.id.startsWith(LOCAL_KEY_PREFIX)) 1f else 0f)
     }
@@ -155,15 +181,15 @@ fun SeekBar(
     val haptic = rememberHapticFeedback()
     var rawScrubbingPosition by remember(media) { mutableStateOf<Long?>(null) }
     var wasSnappedToPoi by remember(media) { mutableStateOf(false) }
-    val snapThresholdMs = ((range.endInclusive - range.start) * 0.015f).toLong().coerceIn(500L, 4000L)
+    val snapThresholdMs = ((seekRange.endInclusive - seekRange.start) * 0.015f).toLong().coerceIn(500L, 4000L)
 
     fun resolvePoiSnap(raw: Long): Long {
         val poi = binder.poiTimestamp
-        return if (poi != null && abs(raw - poi) <= snapThresholdMs) poi else raw
+        return if (poi != null && poi in seekRange && abs(raw - poi) <= snapThresholdMs) poi else raw
     }
 
     val onSeekStart: (Long) -> Unit = {
-        val raw = it.coerceInOrStart(range)
+        val raw = it.coerceInOrStart(seekRange)
         rawScrubbingPosition = raw
         val snapped = resolvePoiSnap(raw)
         wasSnappedToPoi = binder.poiTimestamp != null && snapped == binder.poiTimestamp
@@ -181,7 +207,7 @@ fun SeekBar(
             wasSnappedToPoi = false
         } else {
             rawScrubbingPosition = rawScrubbingPosition?.let { current ->
-                val raw = (current + delta).coerceInOrStart(range)
+                val raw = (current + delta).coerceInOrStart(seekRange)
                 val snapped = resolvePoiSnap(raw)
                 val inSnapZone = binder.poiTimestamp != null && snapped == binder.poiTimestamp
                 if (inSnapZone && !wasSnappedToPoi) haptic.performThresholdHaptic()
@@ -203,33 +229,43 @@ fun SeekBar(
     }
 
     val innerModifier = modifier
-        .pointerInput(range) {
-            if (range.endInclusive <= range.start) return@pointerInput
+        .pointerInput(timelineRange, seekRange) {
+            if (timelineRange.endInclusive <= timelineRange.start) return@pointerInput
 
             detectDrags(
                 setIsDragging = { isDragging = it },
-                range = range,
+                range = timelineRange,
                 onSeekStart = onSeekStart,
                 onSeek = onSeek,
                 onSeekEnd = onSeekEnd
             )
         }
-        .pointerInput(range) {
+        .pointerInput(timelineRange, seekRange) {
             detectTaps(
-                range = range,
+                range = timelineRange,
                 onSeekStart = onSeekStart,
                 onSeekEnd = onSeekEnd
             )
         }
 
-    val displayPosition = scrubbingPosition ?: animatedPosition.toLong()
+    // Spring interpolation across the entire track when the loop jumps from end to start can
+    // visually sweep the bar backwards and make the segment look as if it is playing too fast.
+    // Keep loop-segment progress tied directly to the player's bounded position instead.
+    val displayPosition = if (isLoopSegmentActive) {
+        effectiveTarget
+    } else {
+        scrubbingPosition ?: animatedPosition.toLong()
+    }
     SeekBarBody(
         position = displayPosition,
         duration = media.duration,
         cachedFraction = cachedFraction,
+        range = timelineRange,
         poiTimestamp = binder.poiTimestamp,
         isDragging = isDragging,
-        wavy = style == PlayerPreferences.SeekBarStyle.Wavy,
+        // A looped segment must use a steady progress line; the wave animation made the
+        // player UI look as if the progress was moving independently of playback.
+        wavy = style == PlayerPreferences.SeekBarStyle.Wavy && !isLoopSegmentActive,
         color = color,
         backgroundColor = backgroundColor,
         showDuration = alwaysShowDuration || scrubbingPosition != null,

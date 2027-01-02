@@ -76,33 +76,6 @@ exceptions:
     ignoredExceptionTypes:
       - ActivityNotFoundException
 
-ktlint:
-  AnnotationOnSeparateLine:
-    active: false
-  CommentWrapping:
-    # Because argument names in comment are a thing: Java API's do not support named arguments
-    active: false
-  ClassSignature:
-    active: false
-  EnumEntryNameCase:
-    active: false # Handled by Android Lint
-  FunctionSignature:
-    active: false
-  MultiLineIfElse:
-    active: false
-  NoUnusedImports:
-    active: false # Broken, thanks context parameters!
-  SpacingAroundColon:
-    active: false # Broken
-  TrailingCommaOnCallSite:
-    active: true
-    useTrailingCommaOnCallSite: false
-  TrailingCommaOnDeclarationSite:
-    active: true
-    useTrailingCommaOnDeclarationSite: false
-  Wrapping:
-    active: false # Broken
-
 naming:
   EnumNaming:
     active: false # Handled by Android Lint

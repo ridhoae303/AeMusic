@@ -83,15 +83,18 @@ class PoTokenWebView private constructor(
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                 val msg = m.message()
-                // Log all console messages for debugging
-                when (m.messageLevel()) {
-                    ConsoleMessage.MessageLevel.ERROR -> Timber.tag(TAG).e("JS: $msg")
-                    ConsoleMessage.MessageLevel.WARNING -> Timber.tag(TAG).w("JS: $msg")
-                    else -> Timber.tag(TAG).d("JS: $msg")
+                // Console output from the remote challenge/minter can contain token material.
+                // Keep it disabled by default and never print the message body itself.
+                if (ZemerCipher.debugLogging) {
+                    when (m.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -> Timber.tag(TAG).e("WebView JavaScript error")
+                        ConsoleMessage.MessageLevel.WARNING -> Timber.tag(TAG).w("WebView JavaScript warning")
+                        else -> Timber.tag(TAG).d("WebView JavaScript console message")
+                    }
                 }
 
                 if (msg.contains("Uncaught")) {
-                    val fmt = "\"$msg\", source: ${m.sourceId()} (${m.lineNumber()})"
+                    val fmt = "Uncaught WebView JavaScript error at line ${m.lineNumber()}"
                     if (initResumed.get()) {
                         // Post-init: our static HTML already executed fine, so an uncaught error
                         // here comes from Google's remotely-served botguard/minter JS — transient,
@@ -204,7 +207,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onJsInitializationError(error: String) {
         if (ZemerCipher.debugLogging) {
-            Timber.tag(TAG).e("Initialization error from JavaScript: $error")
+            Timber.tag(TAG).e("Initialization error from JavaScript")
         }
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(error))
     }
@@ -215,15 +218,15 @@ class PoTokenWebView private constructor(
      */
     @JavascriptInterface
     fun onRunBotguardResult(botguardResponse: String) {
-        Timber.tag(TAG).d("botguardResponse: $botguardResponse")
+        Timber.tag(TAG).d("Received BotGuard challenge output")
         makeBotguardServiceRequest(
             "https://www.youtube.com/api/jnn/v1/GenerateIT",
             "[ \"$REQUEST_KEY\", \"$botguardResponse\" ]",
         ) { responseBody ->
-            Timber.tag(TAG).d("GenerateIT response: $responseBody")
+            Timber.tag(TAG).d("Received GenerateIT integrity response")
             try {
                 val (integrityToken, expirationTimeInSeconds) = parseIntegrityTokenData(responseBody)
-                Timber.tag(TAG).d("Parsed integrityToken (${integrityToken.take(50)}...), expires in $expirationTimeInSeconds sec")
+                Timber.tag(TAG).d("Parsed integrity token; expires in $expirationTimeInSeconds sec")
 
                 // leave 10 minutes of margin just to be sure
                 expirationInstant = Instant.now().plusSeconds(expirationTimeInSeconds).minus(10, ChronoUnit.MINUTES)
@@ -250,8 +253,8 @@ class PoTokenWebView private constructor(
                     null
                 )
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to parse integrity token data: ${e.message}")
-                onInitializationErrorCloseAndCancel(PoTokenException("parseIntegrityTokenData failed: ${e.message}"))
+                Timber.tag(TAG).e("Failed to parse integrity token data (${e.javaClass.simpleName})")
+                onInitializationErrorCloseAndCancel(PoTokenException("parseIntegrityTokenData failed (${e.javaClass.simpleName})"))
             }
         }
     }
@@ -328,7 +331,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onObtainPoTokenError(requestKey: String, error: String) {
         if (ZemerCipher.debugLogging) {
-            Timber.tag(TAG).e("obtainPoToken error from JavaScript: $error")
+            Timber.tag(TAG).e("obtainPoToken JavaScript error")
         }
         // Always transient here: the minter was already created successfully, so even a
         // "SyntaxError" comes from Google's challenge/program data, not a broken WebView engine —
@@ -343,7 +346,7 @@ class PoTokenWebView private constructor(
      */
     @JavascriptInterface
     fun onObtainPoTokenResult(requestKey: String, poTokenU8: String) {
-        Timber.tag(TAG).d("Generated poToken (before decoding): requestKey=$requestKey poTokenU8=$poTokenU8")
+        Timber.tag(TAG).d("Received generated poToken payload (length=${poTokenU8.length})")
         val poToken = try {
             u8ToBase64(poTokenU8)
         } catch (t: Throwable) {
@@ -351,7 +354,7 @@ class PoTokenWebView private constructor(
             return
         }
 
-        Timber.tag(TAG).d("Generated poToken: requestKey=$requestKey poToken=$poToken")
+        Timber.tag(TAG).d("Generated poToken successfully (length=${poToken.length})")
         popPoTokenContinuation(requestKey)?.resume(poToken)
     }
 
@@ -448,7 +451,7 @@ class PoTokenWebView private constructor(
             webView.onPause()
             webView.removeAllViews()
             webView.destroy()
-        }.onFailure { Timber.tag(TAG).w("PoToken WebView teardown threw: $it") }
+        }.onFailure { Timber.tag(TAG).w("PoToken WebView teardown failed (${it.javaClass.simpleName})") }
     }
     //endregion
 

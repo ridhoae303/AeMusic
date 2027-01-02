@@ -1,5 +1,6 @@
 package app.exmusic.exilonium.ui.screens.player
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -42,11 +43,13 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -102,6 +106,7 @@ import app.exmusic.exilonium.LocalPlayerServiceBinder
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.models.Lyrics
 import app.exmusic.exilonium.preferences.PlayerPreferences
+import app.exmusic.exilonium.profile.LocalProfileStore
 import app.exmusic.exilonium.query
 import app.exmusic.exilonium.service.LOCAL_KEY_PREFIX
 import app.exmusic.exilonium.transaction
@@ -111,12 +116,22 @@ import app.exmusic.exilonium.ui.components.themed.MenuActionCard
 import app.exmusic.exilonium.ui.components.themed.MenuGroupedItem
 import app.exmusic.exilonium.ui.components.themed.MenuGroupedList
 import app.exmusic.exilonium.ui.components.themed.TextFieldDialog
+import app.exmusic.exilonium.ui.components.themed.DefaultDialog
+import app.exmusic.exilonium.ui.components.themed.DialogTextButton
+import app.exmusic.exilonium.ui.screens.profileRoute
+import app.exmusic.exilonium.utils.semiBold
 import app.exmusic.exilonium.ui.modifiers.verticalFadingEdge
 import app.exmusic.exilonium.utils.DisposableListener
 import app.exmusic.exilonium.utils.LyricsRepository
 import app.exmusic.exilonium.utils.LyricsSource
 import app.exmusic.exilonium.utils.LyricsVideoSync
+import app.exmusic.exilonium.utils.LyricsTranslationResult
+import app.exmusic.exilonium.utils.detectLyricsLanguage
+import app.exmusic.exilonium.utils.translateLyricsLines
+import app.exmusic.exilonium.utils.translationLanguageFor
 import app.exmusic.exilonium.utils.SynchronizedLyrics
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import app.exmusic.exilonium.utils.SynchronizedLyricsParser
 import app.exmusic.exilonium.utils.SynchronizedLyricsState
 import app.exmusic.exilonium.utils.bold
@@ -130,6 +145,8 @@ import app.exmusic.exilonium.utils.rememberHapticFeedback
 import app.exmusic.exilonium.utils.secondary
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
+import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -139,7 +156,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.time.Duration.Companion.milliseconds
 
 private const val UPDATE_DELAY = 50L
 private const val MAX_UPDATE_DELAY = 500L
@@ -199,6 +215,22 @@ fun Lyrics(
     val binder = LocalPlayerServiceBinder.current
     val density = LocalDensity.current
     val view = LocalView.current
+    val context = LocalContext.current
+    var showTranslationLoginDialog by remember { mutableStateOf(false) }
+    remember(context) { LocalProfileStore.load(context) }
+    val isLocallyAuthenticated = LocalProfileStore.currentProfile.authProvider.isNotBlank()
+    val configuration = LocalConfiguration.current
+    val applicationLocale = remember(configuration) {
+        configuration.locales[0] ?: Locale.getDefault()
+    }
+    val translationTarget = remember(applicationLocale) {
+        translationLanguageFor(applicationLocale)
+    }
+    val translationTargetName = remember(translationTarget, applicationLocale) {
+        translationTarget?.let {
+            Locale.forLanguageTag(it.code).getDisplayLanguage(applicationLocale)
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val pip = isInPip()
@@ -246,6 +278,7 @@ fun Lyrics(
     }
 
     LaunchedEffect(mediaId, shouldShowSynchronizedLyrics, isWordSyncedEnabled) {
+        var attemptedNetworkFetch = false
         runCatching {
             withContext(Dispatchers.IO) {
                 Database
@@ -280,7 +313,8 @@ fun Lyrics(
                                 (shouldUpdateLyrics && (missingLyrics || missingWordSync))
                             )
 
-                        if (!needsFetch) return@collect
+                        if (!needsFetch || attemptedNetworkFetch) return@collect
+                        attemptedNetworkFetch = true
 
                         val updated = fetchLyricsUpdate(
                             mediaId = mediaId,
@@ -534,6 +568,163 @@ fun Lyrics(
                 SynchronizedLyricsParser.parse(it)
             } ?: SynchronizedLyricsState(sentences = null, offset = 0L)
         }
+        val translationLines = remember(text, showSynchronizedLyrics, lyricsState) {
+            if (showSynchronizedLyrics) {
+                lyricsState.sentences?.map { it.splitBackgroundVocal().lead.text }.orEmpty()
+            } else {
+                text.orEmpty().split('\n')
+            }
+        }
+        var translationEnabled by rememberSaveable(mediaId, translationTarget?.code, isLocallyAuthenticated) {
+            mutableStateOf(PlayerPreferences.lyricsTranslationEnabled && isLocallyAuthenticated)
+        }
+        LaunchedEffect(mediaId, translationTarget?.code, isLocallyAuthenticated, isDisplayed) {
+            if (isDisplayed) {
+                translationEnabled = PlayerPreferences.lyricsTranslationEnabled && isLocallyAuthenticated
+            }
+        }
+        var hasOpenedTranslationMenu by remember(mediaId) { mutableStateOf(false) }
+        var hasCheckedLyricsLanguage by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf(false)
+        }
+        var sourceLanguageCode by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf<String?>(null)
+        }
+        var lyricsAlreadyInTargetLanguage by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf(false)
+        }
+        var isLanguageDetectionLoading by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf(false)
+        }
+        var translatedLines by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf<List<String?>?>(null)
+        }
+        var isTranslationLoading by remember(mediaId, text, translationTarget?.code) {
+            mutableStateOf(false)
+        }
+
+        // Detect only when the lyrics menu is opened, or when a persisted Translate switch is on.
+        // This keeps the app from making an external request just because the lyrics screen appeared.
+        LaunchedEffect(
+            mediaId,
+            text,
+            translationTarget,
+            translationLines,
+            hasOpenedTranslationMenu,
+            translationEnabled,
+            isLocallyAuthenticated
+        ) {
+            if (!isLocallyAuthenticated && translationEnabled) {
+                translationEnabled = false
+                PlayerPreferences.lyricsTranslationEnabled = false
+                return@LaunchedEffect
+            }
+            val target = translationTarget ?: run {
+                if (translationEnabled) {
+                    translationEnabled = false
+                    PlayerPreferences.lyricsTranslationEnabled = false
+                }
+                return@LaunchedEffect
+            }
+            if (
+                (!hasOpenedTranslationMenu && !translationEnabled) ||
+                hasCheckedLyricsLanguage ||
+                translationLines.none { it.isNotBlank() }
+            ) return@LaunchedEffect
+
+            isLanguageDetectionLoading = true
+            try {
+                val detection = withContext(Dispatchers.IO) {
+                    detectLyricsLanguage(translationLines, target)
+                }
+                sourceLanguageCode = detection.sourceLanguageCode
+                lyricsAlreadyInTargetLanguage = detection.alreadyInTargetLanguage
+                hasCheckedLyricsLanguage = true
+
+                if (detection.alreadyInTargetLanguage && translationEnabled) {
+                    translationEnabled = false
+                    PlayerPreferences.lyricsTranslationEnabled = false
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            R.string.lyrics_already_in_target_language,
+                            translationTargetName ?: target.name
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                // Allow a manual attempt; the translation request will retry language detection.
+                hasCheckedLyricsLanguage = true
+                sourceLanguageCode = null
+                lyricsAlreadyInTargetLanguage = false
+            } finally {
+                isLanguageDetectionLoading = false
+            }
+        }
+
+        LaunchedEffect(
+            mediaId,
+            text,
+            translationTarget,
+            translationEnabled,
+            translationLines,
+            hasCheckedLyricsLanguage,
+            sourceLanguageCode,
+            lyricsAlreadyInTargetLanguage
+        ) {
+            if (!translationEnabled || translatedLines != null || translationLines.none { it.isNotBlank() }) {
+                return@LaunchedEffect
+            }
+            val target = translationTarget ?: run {
+                translationEnabled = false
+                PlayerPreferences.lyricsTranslationEnabled = false
+                Toast.makeText(context, R.string.lyrics_translation_unavailable, Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
+            if (!hasCheckedLyricsLanguage) return@LaunchedEffect
+            if (lyricsAlreadyInTargetLanguage) {
+                translationEnabled = false
+                PlayerPreferences.lyricsTranslationEnabled = false
+                return@LaunchedEffect
+            }
+
+            isTranslationLoading = true
+            try {
+                when (val result = withContext(Dispatchers.IO) {
+                    translateLyricsLines(translationLines, target, sourceLanguageCode)
+                }) {
+                    is LyricsTranslationResult.Translated -> translatedLines = result.lines
+                    is LyricsTranslationResult.AlreadyInTargetLanguage -> {
+                        lyricsAlreadyInTargetLanguage = true
+                        translationEnabled = false
+                        PlayerPreferences.lyricsTranslationEnabled = false
+                        Toast.makeText(
+                            context,
+                            context.getString(
+                                R.string.lyrics_already_in_target_language,
+                                translationTargetName ?: target.name
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                translationEnabled = false
+                PlayerPreferences.lyricsTranslationEnabled = false
+                Toast.makeText(
+                    context,
+                    R.string.lyrics_translation_failed,
+                    Toast.LENGTH_SHORT
+                ).show()
+            } finally {
+                isTranslationLoading = false
+            }
+        }
 
         var videoMap by remember(mediaId) { mutableStateOf<LyricsVideoSync.VideoMap?>(null) }
 
@@ -674,7 +865,9 @@ fun Lyrics(
                     density,
                     if (fullScreen) Unit else animatedHeight,
                     seekTrigger,
-                    browsingByDrag
+                    browsingByDrag,
+                    translatedLines,
+                    translationEnabled
                 ) {
                     if (browsingByDrag) {
                         wasBrowsing = true
@@ -823,6 +1016,7 @@ fun Lyrics(
                         val split = remember(sentence) { sentence.splitBackgroundVocal() }
                         val leadSentence = split.lead
                         val backingSentence = split.background
+                        val translatedLine = translatedLines?.getOrNull(index)
                         val useWordSync = leadSentence.isWordSynced &&
                             isWordSyncedEnabled &&
                             (fullScreen || isCurrentLine)
@@ -1052,6 +1246,36 @@ fun Lyrics(
                                         }
                                     )
 
+                                    if (!translatedLine.isNullOrBlank()) AnimatedVisibility(
+                                        visible = translationEnabled,
+                                        enter = fadeIn(tween(durationMillis = LYRIC_SETTLE_MS)),
+                                        exit = fadeOut(tween(durationMillis = 140))
+                                    ) {
+                                        BasicText(
+                                            text = translatedLine,
+                                            style = if (fullScreen) {
+                                                typography.s.copy(
+                                                    fontSize = 16.sp,
+                                                    lineHeight = 22.sp,
+                                                    color = Color.White.copy(
+                                                        alpha = if (isCurrentLine) 0.82f else 0.62f
+                                                    ),
+                                                    textAlign = lineAlign
+                                                )
+                                            } else {
+                                                typography.xxs.copy(
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 15.sp,
+                                                    color = colorPalette.textSecondary,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 3.dp)
+                                        )
+                                    }
+
                                     if (backingSentence != null && backingOpen != null) {
                                         val backingStyle = if (fullScreen) lineStyle.copy(
                                             fontSize = BACKING_FONT_SIZE,
@@ -1129,11 +1353,22 @@ fun Lyrics(
                         Spacer(modifier = Modifier.height(maxHeight * 0.55f))
                     }
                 }
-            } else BasicText(
-                text = lyrics?.fixed.orEmpty(),
-                style = if (fullScreen) typography.l.bold.copy(lineHeight = 32.sp).color(Color.White.copy(alpha = 0.9f))
-                else typography.xs.center.medium.color(colorPalette.onOverlay),
-                modifier = Modifier
+            } else {
+                val fixedLyricStyle = if (fullScreen) {
+                    typography.l.bold.copy(lineHeight = 32.sp).color(Color.White.copy(alpha = 0.9f))
+                } else {
+                    typography.xs.center.medium.color(colorPalette.onOverlay)
+                }
+                val fixedTranslationStyle = if (fullScreen) {
+                    typography.s.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp,
+                        color = Color.White.copy(alpha = 0.76f)
+                    )
+                } else {
+                    typography.xxs.center.medium.color(colorPalette.textSecondary)
+                }
+                val fixedLyricsModifier = Modifier
                     .let {
                         if (fullScreen) it.lyricsFadingEdges(48.dp)
                         else it.verticalFadingEdge()
@@ -1148,15 +1383,63 @@ fun Lyrics(
                             end = 28.dp
                         ) else it.padding(vertical = maxHeight / 4, horizontal = 28.dp)
                     }
-            )
+
+                if (translationEnabled && translatedLines != null) {
+                    Column(modifier = fixedLyricsModifier) {
+                        translationLines.forEachIndexed { index, line ->
+                            Column(
+                                horizontalAlignment = if (fullScreen) Alignment.Start else Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                BasicText(
+                                    text = line,
+                                    style = fixedLyricStyle,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() }?.let { translation ->
+                                    AnimatedVisibility(
+                                        visible = translationEnabled,
+                                        enter = fadeIn(tween(durationMillis = LYRIC_SETTLE_MS)),
+                                        exit = fadeOut(tween(durationMillis = 140))
+                                    ) {
+                                        BasicText(
+                                            text = translation,
+                                            style = fixedTranslationStyle,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(if (line.isBlank()) 12.dp else 8.dp))
+                        }
+                    }
+                } else BasicText(
+                    text = lyrics?.fixed.orEmpty(),
+                    style = fixedLyricStyle,
+                    modifier = fixedLyricsModifier
+                )
+            }
         }
 
         if (text == null && !error) {
             @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-            LoadingIndicator(
-                color = colorPalette.accent,
-                modifier = Modifier.size(48.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                LoadingIndicator(
+                    color = colorPalette.accent,
+                    modifier = Modifier.size(48.dp)
+                )
+                BasicText(
+                    text = stringResource(R.string.lyrics_loading_message),
+                    style = typography.xs.center.color(colorPalette.onOverlay.copy(alpha = 0.72f)),
+                    maxLines = 2
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -1181,18 +1464,70 @@ fun Lyrics(
                 )
                 if (showControls && !pip) {
                     val emptyStateHaptic = rememberHapticFeedback()
-                    BasicText(
-                        text = stringResource(R.string.pick_lyrics),
-                        style = typography.xxs.medium.center.color(colorPalette.onOverlay),
-                        modifier = Modifier
-                            .clip(thumbnailShape)
-                            .background(colorPalette.onOverlay.copy(alpha = 0.14f), thumbnailShape)
-                            .clickable {
-                                emptyStateHaptic.performTickHaptic()
-                                picking = true
+                    val importContext = LocalContext.current
+                    val lrcImportLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.OpenDocument()
+                    ) { uri ->
+                        if (uri != null) {
+                            scope.launch(Dispatchers.IO) {
+                                val rawText = runCatching {
+                                    importContext.contentResolver.openInputStream(uri)?.use { input ->
+                                        input.bufferedReader(Charsets.UTF_8).readText()
+                                    }
+                                }.getOrNull()?.trim().orEmpty()
+                                if (rawText.isNotEmpty()) {
+                                    val parsed = SynchronizedLyricsParser.parse(rawText)
+                                    val hasSynced = parsed.sentences?.isNotEmpty() == true
+                                    transaction {
+                                        runCatching {
+                                            currentEnsureSongInserted()
+                                            Database.upsert(
+                                                Lyrics(
+                                                    songId = mediaId,
+                                                    fixed = if (hasSynced) {
+                                                        SynchronizedLyricsParser.extractPlainText(rawText)
+                                                    } else {
+                                                        rawText
+                                                    },
+                                                    synced = rawText.takeIf { hasSynced },
+                                                    startTime = parsed.offset.takeIf { hasSynced && it != 0L }
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicText(
+                            text = stringResource(R.string.pick_lyrics),
+                            style = typography.xxs.medium.center.color(colorPalette.onOverlay),
+                            modifier = Modifier
+                                .clip(thumbnailShape)
+                                .background(colorPalette.onOverlay.copy(alpha = 0.14f), thumbnailShape)
+                                .clickable {
+                                    emptyStateHaptic.performTickHaptic()
+                                    picking = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        BasicText(
+                            text = stringResource(R.string.import_lrc_lyrics),
+                            style = typography.xxs.medium.center.color(colorPalette.onOverlay),
+                            modifier = Modifier
+                                .clip(thumbnailShape)
+                                .background(colorPalette.onOverlay.copy(alpha = 0.14f), thumbnailShape)
+                                .clickable {
+                                    emptyStateHaptic.performTickHaptic()
+                                    lrcImportLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1216,8 +1551,46 @@ fun Lyrics(
             onPick = { picking = true },
             onSwitchProvider = { switchingProvider = true },
             onConfigureSources = { configuringSources = true },
-            onAdjustOffset = { adjustingOffset = true }
+            onAdjustOffset = { adjustingOffset = true },
+            translationEnabled = translationEnabled,
+            translationAvailable = translationTarget != null &&
+                translationLines.any { it.isNotBlank() } &&
+                (!hasCheckedLyricsLanguage || !lyricsAlreadyInTargetLanguage),
+            translationLoading = isLanguageDetectionLoading || isTranslationLoading,
+            translationTargetName = translationTargetName,
+            translationSameLanguage = lyricsAlreadyInTargetLanguage,
+            onRequestTranslationLanguageCheck = { hasOpenedTranslationMenu = true },
+            onToggleTranslation = { enabled ->
+                if (!isLocallyAuthenticated) {
+                    showTranslationLoginDialog = true
+                } else {
+                    translationEnabled = enabled
+                    PlayerPreferences.lyricsTranslationEnabled = enabled
+                }
+            }
         )
+
+        if (showTranslationLoginDialog) DefaultDialog(
+            onDismiss = { showTranslationLoginDialog = false },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            BasicText(stringResource(R.string.profile_signin_required), style = typography.s.semiBold)
+            BasicText(stringResource(R.string.sign_in_to_enable_pro_feature), style = typography.xs.medium)
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                DialogTextButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = { showTranslationLoginDialog = false }
+                )
+                DialogTextButton(
+                    text = stringResource(R.string.open_profile),
+                    primary = true,
+                    onClick = {
+                        showTranslationLoginDialog = false
+                        profileRoute.global()
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -1255,19 +1628,20 @@ private suspend fun fetchLyricsUpdate(
     return Lyrics(
         songId = mediaId,
         fixed = result.fixed.orEmpty(),
-        synced = result.synced.orEmpty()
+        synced = result.synced.orEmpty(),
+        startTime = currentLyrics?.startTime
     )
 }
 
 private suspend fun resolveDurationMs(durationProvider: () -> Long): Long {
     var duration = withContext(Dispatchers.Main) { durationProvider() }
     var attempts = 0
-    while (duration == C.TIME_UNSET && attempts < 10) {
-        delay(100.milliseconds)
+    while (duration == C.TIME_UNSET && attempts < 3) {
+        delay(80.milliseconds)
         duration = withContext(Dispatchers.Main) { durationProvider() }
         attempts++
     }
-    return duration
+    return duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
 }
 
 @Composable
@@ -1290,11 +1664,24 @@ private fun BoxScope.LyricsOverlayControls(
     currentSource: LyricsSource?,
     onSwitchProvider: () -> Unit,
     onConfigureSources: () -> Unit,
-    onAdjustOffset: () -> Unit
+    onAdjustOffset: () -> Unit,
+    translationEnabled: Boolean,
+    translationAvailable: Boolean,
+    translationLoading: Boolean,
+    translationTargetName: String?,
+    translationSameLanguage: Boolean,
+    onRequestTranslationLanguageCheck: () -> Unit,
+    onToggleTranslation: (Boolean) -> Unit
 ) {
     val (colorPalette, typography, _, thumbnailShape) = LocalAppearance.current
     val menuState = LocalMenuState.current
     val controlsHaptic = rememberHapticFeedback()
+    val currentTranslationEnabled = rememberUpdatedState(translationEnabled)
+    val currentTranslationAvailable = rememberUpdatedState(translationAvailable)
+    val currentTranslationLoading = rememberUpdatedState(translationLoading)
+    val currentTranslationTargetName = rememberUpdatedState(translationTargetName)
+    val currentTranslationSameLanguage = rememberUpdatedState(translationSameLanguage)
+    val currentOnToggleTranslation = rememberUpdatedState(onToggleTranslation)
 
     // With no lyrics the overlay is a bare scrim, so a tap anywhere already dismisses it and
     // an explicit close button is only clutter. It exists because tapping a synchronized
@@ -1354,6 +1741,7 @@ private fun BoxScope.LyricsOverlayControls(
                 onClick = {
                     controlsHaptic.performTickHaptic()
                     onMenuLaunch()
+                    onRequestTranslationLanguageCheck()
                     menuState.display {
                         Menu {
                             Spacer(modifier = Modifier.height(6.dp))
@@ -1467,6 +1855,59 @@ private fun BoxScope.LyricsOverlayControls(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             val menuRows = buildList {
+                                // Keep the Translate entry in a stable place, even before lyric text loads.
+                                add(
+                                    MenuGroupedItem(
+                                        icon = R.drawable.translate,
+                                        text = stringResource(R.string.translate_lyrics),
+                                        secondaryText = run {
+                                            val translationTargetName = currentTranslationTargetName.value
+                                            when {
+                                                text.isNullOrBlank() -> stringResource(R.string.lyrics_not_available)
+                                                currentTranslationLoading.value -> stringResource(
+                                                    R.string.checking_or_translating_lyrics
+                                                )
+                                                currentTranslationSameLanguage.value && translationTargetName != null -> {
+                                                    stringResource(
+                                                        R.string.lyrics_already_in_target_language,
+                                                        translationTargetName
+                                                    )
+                                                }
+                                                translationTargetName != null -> {
+                                                    stringResource(
+                                                        R.string.translate_lyrics_to,
+                                                        translationTargetName
+                                                    )
+                                                }
+                                                else -> stringResource(R.string.lyrics_translation_unavailable)
+                                            }
+                                        },
+                                        enabled = currentTranslationAvailable.value,
+                                        trailingContent = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (currentTranslationLoading.value) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(18.dp),
+                                                        strokeWidth = 2.dp
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = currentTranslationEnabled.value,
+                                                    onCheckedChange = { currentOnToggleTranslation.value(it) },
+                                                    enabled = currentTranslationAvailable.value
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            if (currentTranslationAvailable.value) {
+                                                currentOnToggleTranslation.value(!currentTranslationEnabled.value)
+                                            }
+                                        }
+                                    )
+                                )
                                 if (shouldShowSynchronizedLyrics) {
                                     add(
                                         MenuGroupedItem(

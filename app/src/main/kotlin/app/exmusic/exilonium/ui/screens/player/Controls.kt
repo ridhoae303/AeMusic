@@ -1,5 +1,6 @@
 package app.exmusic.exilonium.ui.screens.player
 
+import android.content.ClipData
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -34,7 +35,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.LikeBurstEffect
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -159,6 +162,7 @@ private fun ClassicControls(
     isFullScreenLyrics: Boolean = false
 ) = with(PlayerPreferences) {
     val (colorPalette) = LocalAppearance.current
+    var likeBurstTrigger by remember(media.id) { mutableIntStateOf(0) }
     val sideWeight by animateFloatAsState(
         targetValue = if (isFullScreenLyrics) 0.001f else 1f,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -205,19 +209,29 @@ private fun ClassicControls(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            if (sideWeight > 0.01f) IconButton(
-                icon = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
-                color = colorPalette.favoritesIcon,
-                onClick = {
-                    val liked = likedAt == null
-                    haptic.performToggleHaptic(liked)
-                    setLikedAt(if (liked) System.currentTimeMillis() else null)
-                },
+            if (sideWeight > 0.01f) Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(sideWeight)
-                    .size(24.dp)
+                    .size(48.dp)
                     .graphicsLayer { alpha = sideWeight }
-            )
+            ) {
+                IconButton(
+                    icon = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
+                    color = colorPalette.favoritesIcon,
+                    onClick = {
+                        val liked = likedAt == null
+                        haptic.performToggleHaptic(liked)
+                        if (liked) likeBurstTrigger++
+                        setLikedAt(if (liked) System.currentTimeMillis() else null)
+                    },
+                    modifier = Modifier.size(24.dp)
+                )
+                LikeBurstEffect(
+                    trigger = likeBurstTrigger,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
 
             IconButton(
                 icon = R.drawable.play_skip_back,
@@ -269,7 +283,7 @@ private fun ClassicControls(
 
             if (sideWeight > 0.01f) IconButton(
                 icon = R.drawable.infinite,
-                enabled = trackLoopEnabled,
+                color = if (trackLoopEnabled) colorPalette.accent else colorPalette.textSecondary,
                 onClick = {
                     haptic.performToggleHaptic(!trackLoopEnabled)
                     trackLoopEnabled = !trackLoopEnabled
@@ -300,6 +314,7 @@ private fun ModernControls(
     controlHeight: Dp = 64.dp
 ) {
     val (colorPalette) = LocalAppearance.current
+    var likeBurstTrigger by remember(media.id) { mutableIntStateOf(0) }
     val sideWeight by animateFloatAsState(
         targetValue = if (isFullScreenLyrics) 0.001f else 1f,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -321,15 +336,26 @@ private fun ModernControls(
     }
 
     val likeButtonContent: @Composable RowScope.() -> Unit = {
-        BigIconButton(
-            iconId = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
-            onClick = {
-                setLikedAt(if (likedAt == null) System.currentTimeMillis() else null)
-            },
-            backgroundColor = colorPalette.playerControl,
-            borderColor = colorPalette.playerEdge,
-            modifier = Modifier.weight(1f)
-        )
+        Box(
+            modifier = Modifier.weight(1f).height(64.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BigIconButton(
+                iconId = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
+                onClick = {
+                    val liked = likedAt == null
+                    if (liked) likeBurstTrigger++
+                    setLikedAt(if (liked) System.currentTimeMillis() else null)
+                },
+                backgroundColor = colorPalette.playerControl,
+                borderColor = colorPalette.playerEdge,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LikeBurstEffect(
+                trigger = likeBurstTrigger,
+                modifier = Modifier.matchParentSize()
+            )
+        }
     }
 
     Column(
@@ -500,7 +526,7 @@ private fun MediaInfo(media: UiMedia) {
                             onClick = {},
                             onLongClick = {
                                 coroutineScope.launch {
-                                    clipboardManager.setText(title)
+                                    clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText(title, title)))
                                     context.toast(copiedMessage)
                                 }
                             }

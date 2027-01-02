@@ -47,7 +47,40 @@
 -dontwarn org.openjsse.net.ssl.OpenJSSE
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 
+# Huawei HMS references optional vendor-framework and analytics classes.
+-dontwarn android.telephony.HwTelephonyManager
+-dontwarn com.huawei.android.os.BuildEx$VERSION
+-dontwarn com.huawei.hianalytics.process.HiAnalyticsConfig
+-dontwarn com.huawei.hianalytics.process.HiAnalyticsConfig$Builder
+-dontwarn com.huawei.hianalytics.process.HiAnalyticsInstance
+-dontwarn com.huawei.hianalytics.process.HiAnalyticsInstance$Builder
+-dontwarn com.huawei.hianalytics.process.HiAnalyticsManager
+-dontwarn com.huawei.hianalytics.util.HiAnalyticTools
+-dontwarn com.huawei.hms.availableupdate.UpdateAdapterMgr
+-dontwarn com.huawei.libcore.io.ExternalStorageFile
+-dontwarn com.huawei.libcore.io.ExternalStorageFileInputStream
+-dontwarn com.huawei.libcore.io.ExternalStorageFileOutputStream
+-dontwarn com.huawei.libcore.io.ExternalStorageRandomAccessFile
+
 -keep class ch.qos.logback.classic.android.** { *; }
 
 -keep class org.brotli.dec.DictionaryData
 -keepnames class org.brotli.dec.Dictionary
+
+# BA Touch FX uses reflection to create its OpenGL renderer by its class name.
+-keep class com.ridhoae303.touchfx.TouchEvent { *; }
+-keep class com.ridhoae303.touchfx.TouchEvent$* { *; }
+
+# Huawei Account Kit uses SDK reflection and manifest metadata.
+-keep class com.huawei.hms.** { *; }
+-keepattributes *Annotation*
+
+# NewPipeExtractor uses Rhino during JavaScript-backed extraction.
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter { *; }
+-dontwarn org.mozilla.javascript.JavaToJSONConverters
+-dontwarn org.mozilla.javascript.tools.**
+-keep class javax.script.** { *; }
+-dontwarn javax.script.**
+-keep class jdk.dynalink.** { *; }
+-dontwarn jdk.dynalink.**

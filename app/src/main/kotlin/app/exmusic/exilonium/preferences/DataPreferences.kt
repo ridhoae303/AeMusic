@@ -29,7 +29,7 @@ object DataPreferences : GlobalPreferencesHolder() {
     var cachedQuickPicks by json(Innertube.RelatedPage())
     var autoSyncPlaylists by boolean(true)
 
-    /** Kept between runs so YouTube sees the same listener each launch. See [VisitorData]. */
+    /** Persisted between app launches and reused for YouTube requests. See [VisitorData]. */
     var visitorData by string("")
     var autoBackupPeriod by enum(AutoBackupPeriod.Off)
     var autoBackupFolderUri by string("")

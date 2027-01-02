@@ -23,23 +23,23 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
-import androidx.media3.datasource.cache.CacheDataSource
 import app.exmusic.core.ui.LocalAppearance
+import app.exmusic.core.ui.utils.songBundle
 import app.exmusic.exilonium.Database
 import app.exmusic.exilonium.LocalPlayerServiceBinder
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.models.Format
+import app.exmusic.exilonium.preferences.PlayerPreferences
 import app.exmusic.exilonium.service.LOCAL_KEY_PREFIX
 import app.exmusic.exilonium.service.PlayerService
 import app.exmusic.exilonium.service.PrecacheService
 import app.exmusic.exilonium.service.downloadState
+import app.exmusic.exilonium.service.downloadProgress
 import app.exmusic.exilonium.ui.components.themed.CircularProgressIndicator
 import app.exmusic.exilonium.ui.components.themed.HeaderIconButton
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.properties.ReadWriteProperty
-import kotlin.reflect.KProperty
 
 @Composable
 fun PlaylistDownloadIcon(
@@ -50,6 +50,7 @@ fun PlaylistDownloadIcon(
     val (colorPalette) = LocalAppearance.current
 
     val isDownloading by downloadState.collectAsState()
+    val precacheProgress by downloadProgress.collectAsState()
 
     AnimatedContent(
         targetState = isDownloading,
@@ -57,11 +58,15 @@ fun PlaylistDownloadIcon(
         transitionSpec = { fadeIn() togetherWith fadeOut() }
     ) { currentIsDownloading ->
         when {
-            currentIsDownloading -> CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            currentIsDownloading -> CircularProgressIndicator(
+                progress = precacheProgress,
+                modifier = Modifier.size(18.dp)
+            )
 
-            !songs.map { it.mediaId }.fastAll {
+            !songs.fastAll { mediaItem ->
                 isCached(
-                    mediaId = it,
+                    mediaId = mediaItem.mediaId,
+                    mediaType = mediaItem.mediaMetadata.extras?.songBundle?.wrapperMediaType,
                     key = isDownloading
                 )
             } -> HeaderIconButton(
@@ -83,6 +88,7 @@ fun PlaylistDownloadIcon(
 fun isCached(
     mediaId: String,
     key: Any? = Unit,
+    mediaType: String? = null,
     binder: PlayerService.Binder? = LocalPlayerServiceBinder.current
 ): Boolean {
     if (mediaId.startsWith(LOCAL_KEY_PREFIX)) return true
@@ -96,87 +102,63 @@ fun isCached(
             .collect { format = it }
     }
 
-    return remember(mediaId, binder, format, key) {
-        format?.contentLength?.let { len ->
-            binder?.cache?.isCached(mediaId, 0, len)
-        } ?: false
+    val selectedQuality = PlayerPreferences.streamQuality.key
+    return remember(mediaId, mediaType, binder, format, key, selectedQuality) {
+        binder?.isOfflineCached(mediaId, format?.contentLength, mediaType, selectedQuality, allowAnyQuality = true) ?: false
     }
 }
 
 @OptIn(UnstableApi::class)
 class ConditionalCacheDataSourceFactory(
-    private val cacheDataSourceFactory: CacheDataSource.Factory,
+    private val cacheDataSourceFactory: DataSource.Factory,
     private val upstreamDataSourceFactory: DataSource.Factory,
     private val shouldCache: (DataSpec) -> Boolean
 ) : DataSource.Factory {
-    init {
-        cacheDataSourceFactory.setUpstreamDataSourceFactory(upstreamDataSourceFactory)
-    }
 
     override fun createDataSource() = object : DataSource {
-        private lateinit var selectedFactory: DataSource.Factory
+        private var source: DataSource? = null
         private val transferListeners = mutableListOf<TransferListener>()
-
-        private fun createSource(factory: DataSource.Factory = selectedFactory) =
-            factory.createDataSource().apply {
-                transferListeners.forEach { addTransferListener(it) }
-            }
-
         private val open = AtomicBoolean(false)
-        private var source by object : ReadWriteProperty<Any?, DataSource> {
-            var s: DataSource? = null
 
-            override fun getValue(thisRef: Any?, property: KProperty<*>) = s ?: run {
-                val newSource = runCatching {
-                    createSource()
-                }.getOrElse {
-                    if (it is UninitializedPropertyAccessException) throw PlaybackException(
-                        /* message = */ "Illegal access of data source methods before calling open()",
-                        /* cause = */ it,
-                        /* errorCode = */ PlaybackException.ERROR_CODE_UNSPECIFIED
-                    ) else throw it
-                }
-                s = newSource
-                newSource
+        private fun createSource(factory: DataSource.Factory) =
+            factory.createDataSource().apply {
+                transferListeners.forEach(::addTransferListener)
             }
 
-            override fun setValue(thisRef: Any?, property: KProperty<*>, value: DataSource) {
-                s = value
-            }
-        }
+        private fun currentSource(): DataSource = source ?: throw PlaybackException(
+            /* message = */ "Illegal access of data source methods before calling open()",
+            /* cause = */ null,
+            /* errorCode = */ PlaybackException.ERROR_CODE_UNSPECIFIED
+        )
 
         override fun read(buffer: ByteArray, offset: Int, length: Int) =
-            source.read(buffer, offset, length)
+            currentSource().read(buffer, offset, length)
 
         override fun addTransferListener(transferListener: TransferListener) {
-            if (::selectedFactory.isInitialized) source.addTransferListener(transferListener)
-
             transferListeners += transferListener
+            source?.addTransferListener(transferListener)
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            selectedFactory =
+            if (open.get()) close()
+            val selectedFactory =
                 if (shouldCache(dataSpec)) cacheDataSourceFactory else upstreamDataSourceFactory
-
-            return runCatching {
-                // Source is still considered 'open' even when an error occurs. See DataSource::close
-                open.set(true)
-                source.open(dataSpec)
-            }.getOrElse {
-                if (it is ReadOnlyException) {
-                    try {
-                        source.close()
-                    } catch (_: Exception) {
-                    }
-                    source = createSource(upstreamDataSourceFactory)
-                    source.open(dataSpec)
-                } else throw it
-            }
+            val newSource = createSource(selectedFactory)
+            source = newSource
+            // Keep the source marked open when open() throws: callers are still allowed to invoke
+            // close(), which is required by the DataSource contract after a failed open attempt.
+            open.set(true)
+            return newSource.open(dataSpec)
         }
 
-        override fun getUri() = if (open.get()) source.uri else null
-        override fun close() = if (open.compareAndSet(true, false)) {
-            source.close()
-        } else Unit
+        override fun getUri() = if (open.get()) source?.uri else null
+
+        override fun close() {
+            if (open.compareAndSet(true, false)) {
+                val activeSource = source
+                source = null
+                activeSource?.close()
+            }
+        }
     }
 }

@@ -1,7 +1,6 @@
 package app.exmusic.exilonium.ui.screens.home
 
 import android.content.Context
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,28 +17,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,14 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import app.exmusic.compose.persist.persist
 import app.exmusic.core.ui.Dimensions
 import app.exmusic.core.ui.LocalAppearance
@@ -69,8 +66,8 @@ import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.query
 import app.exmusic.exilonium.ui.components.LocalMenuState
 import app.exmusic.exilonium.ui.components.screenBackground
+import app.exmusic.exilonium.ui.components.themed.CircularProgressIndicator
 import app.exmusic.exilonium.ui.components.themed.FloatingActionsContainerWithScrollToTop
-import app.exmusic.exilonium.ui.components.themed.Header
 import app.exmusic.exilonium.ui.components.themed.NonQueuedMediaItemMenu
 import app.exmusic.exilonium.ui.components.themed.SecondaryTextButton
 import app.exmusic.exilonium.ui.items.AlbumItem
@@ -99,6 +96,7 @@ import app.exmusic.providers.innertube.requests.discoverPage
 import app.exmusic.providers.innertube.requests.homePage
 import app.exmusic.providers.innertube.requests.playlistPage
 import app.exmusic.providers.innertube.requests.relatedPage
+import kotlin.random.Random
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,7 +108,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 
 private const val QUICK_PICKS_SIZE = 24
 private const val SPEED_DIAL_SIZE = 20
@@ -133,11 +130,52 @@ private val Innertube.RelatedPage.isEmpty
 private fun Innertube.SongItem.asSong(): Song = Song(
     id = key,
     title = info?.name.orEmpty(),
-    artistsText = authors?.joinToString("") { it.name.orEmpty() },
+    artistsText = authors?.joinToString(", ") { it.name.orEmpty() },
     durationText = durationText,
     thumbnailUrl = thumbnail?.url,
     explicit = explicit
 )
+
+/** Keeps recommendation shelves varied without discarding the remaining candidates. */
+private fun diversifyByArtist(candidates: List<Song>, limit: Int): List<Song> {
+    if (limit <= 0 || candidates.isEmpty()) return emptyList()
+
+    val unique = candidates.distinctBy { it.id }
+    val selected = ArrayList<Song>(minOf(limit, unique.size))
+    val artistCounts = HashMap<String, Int>()
+
+    fun artistKey(song: Song): String {
+        val raw = song.artistsText.orEmpty().trim()
+        if (raw.isEmpty()) return "unknown:${song.id}"
+        return raw.split(Regex("""\s*(?:,|•|&|/|\bfeat\.?\b|\bft\.?\b)\s*""", RegexOption.IGNORE_CASE))
+            .firstOrNull()
+            .orEmpty()
+            .trim()
+            .lowercase()
+            .ifEmpty { "unknown:${song.id}" }
+    }
+
+    // First pass limits an individual primary artist to two entries.
+    unique.forEach { song ->
+        val key = artistKey(song)
+        val count = artistCounts[key] ?: 0
+        if (count < 2) {
+            selected += song
+            artistCounts[key] = count + 1
+        }
+        if (selected.size == limit) return selected
+    }
+
+    // If the catalog is too small or artist metadata is sparse, fill remaining slots.
+    if (selected.size < limit) {
+        val selectedIds = selected.asSequence().map { it.id }.toHashSet()
+        unique.asSequence()
+            .filterNot { it.id in selectedIds }
+            .take(limit - selected.size)
+            .forEach(selected::add)
+    }
+    return selected
+}
 
 private val Innertube.FeedPage.Shelf.hasRenderableItems
     get() = items.any {
@@ -326,19 +364,10 @@ fun QuickPicks(
     }
 
     val listState = rememberLazyListState()
-    val revealedKeys = remember { mutableStateMapOf<Any, Boolean>() }
+    // Reveal bookkeeping used to animate every shelf caused repeated state writes while scrolling.
+    // Keep sections immediately visible; LazyColumn already virtualizes work off-screen.
+    val revealedKeys = emptyMap<Any, Boolean>()
     var loadingMoreHome by remember { mutableStateOf(false) }
-
-    val triggerBufferPx = with(LocalDensity.current) { 80.dp.roundToPx() }
-    LaunchedEffect(listState, triggerBufferPx) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val triggerBottom = info.viewportEndOffset - info.afterContentPadding - triggerBufferPx
-            info.visibleItemsInfo.filter { it.offset < triggerBottom }.map { it.key }
-        }
-            .distinctUntilChanged()
-            .collect { keys -> keys.forEach { revealedKeys[it] = true } }
-    }
 
     LaunchedEffect(listState, hasLoadedBelowFold) {
         if (hasLoadedBelowFold) return@LaunchedEffect
@@ -405,7 +434,7 @@ fun QuickPicks(
     }
     val quickPicksLazyGridState = rememberLazyGridState()
     val moodGridState = rememberLazyGridState()
-    val endPaddingValues = windowInsets.only(WindowInsetsSides.End).asPaddingValues()
+    val endPaddingValues = windowInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
 
     val sectionTextModifier = Modifier
         .padding(horizontal = 16.dp)
@@ -433,22 +462,22 @@ fun QuickPicks(
                 .filterNot { AppearancePreferences.hideExplicit && it.explicit }
                 .filterNot { it.id in removedSongIds }
 
-            if (local.isEmpty()) {
-                remote.take(QUICK_PICKS_SIZE)
-            } else {
-                val localIds = local.map { it.id }.toSet()
-                (local + remote.filterNot { it.id in localIds }).take(QUICK_PICKS_SIZE)
-            }
+            val localIds = local.map { it.id }.toSet()
+            diversifyByArtist(
+                local + remote.filterNot { it.id in localIds },
+                QUICK_PICKS_SIZE
+            )
         }
 
         val speedDialSongs = remember(trendingSongs, songs, sessionSeed) {
-            (trendingSongs.orEmpty() + songs)
-                .filterNot { AppearancePreferences.hideExplicit && it.explicit }
-                .filterNot { it.id in removedSongIds }
-                .distinctBy { it.id }
-                .shuffled(kotlin.random.Random(sessionSeed + 1))
-                .take(SPEED_DIAL_SIZE)
-                .toImmutableList()
+            diversifyByArtist(
+                (trendingSongs.orEmpty() + songs)
+                    .filterNot { AppearancePreferences.hideExplicit && it.explicit }
+                    .filterNot { it.id in removedSongIds }
+                    .distinctBy { it.id }
+                    .shuffled(kotlin.random.Random(sessionSeed + 1)),
+                SPEED_DIAL_SIZE
+            ).toImmutableList()
         }
 
         LaunchedEffect(sessionSeed) {
@@ -504,52 +533,25 @@ fun QuickPicks(
         val loading = !settled && !hasAnyContent
 
         val pullRefreshState = rememberPullToRefreshState()
-        val railWidth = if (isLandscape) {
-            Dimensions.navigationRail.widthLandscape
-        } else {
-            Dimensions.navigationRail.width
-        }
-        val pullDensity = LocalDensity.current
-        val maxPullShiftPx = with(pullDensity) { 20.dp.toPx() }
-        val topInsetPx = with(pullDensity) {
-            windowInsets.asPaddingValues().calculateTopPadding().toPx() + 16.dp.toPx()
-        }
-        val indicatorHeightPx = with(pullDensity) { 56.dp.toPx() }
-        val railHalfPx = with(pullDensity) { (railWidth / 2).roundToPx() }
-        val pullFraction by animateFloatAsState(
-            targetValue = if (refreshing) 1f else pullRefreshState.distanceFraction.coerceIn(0f, 1f),
-            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-            label = "pull_fraction"
-        )
 
         PullToRefreshBox(
             state = pullRefreshState,
             isRefreshing = refreshing,
             onRefresh = {
                 haptic.performTickHaptic()
+                // Flip this synchronously so the indicator does not disappear in the gap
+                // between the gesture release and the refresh coroutine's first frame.
+                refreshing = true
                 refreshNonce++
             },
             indicator = {
-                if (pullFraction > 0.001f) {
-                    val yOffset = lerp(-indicatorHeightPx, topInsetPx, pullFraction)
-                    val indicatorModifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset { IntOffset(-railHalfPx, yOffset.toInt()) }
-                    if (refreshing) {
-                        ContainedLoadingIndicator(
-                            containerColor = colorPalette.background2,
-                            indicatorColor = colorPalette.accent,
-                            modifier = indicatorModifier
-                        )
-                    } else {
-                        ContainedLoadingIndicator(
-                            progress = { pullRefreshState.distanceFraction.coerceIn(0f, 1f) },
-                            containerColor = colorPalette.background2,
-                            indicatorColor = colorPalette.accent,
-                            modifier = indicatorModifier
-                        )
-                    }
-                }
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = refreshing,
+                    containerColor = colorPalette.background2,
+                    color = colorPalette.accent,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             },
             modifier = Modifier
                 .background(colorPalette.screenBackground)
@@ -594,21 +596,52 @@ fun QuickPicks(
                 contentPadding = windowInsets.only(WindowInsetsSides.Vertical).asPaddingValues(),
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = pullFraction * maxPullShiftPx }
             ) {
                 item(key = "header", contentType = "header") {
-                    Header(
-                        title = stringResource(R.string.quick_picks),
-                        modifier = Modifier.padding(endPaddingValues)
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = colorPalette.background1,
+                        modifier = Modifier
+                            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp)
+                            .padding(endPaddingValues)
+                            .fillMaxWidth()
                     ) {
-                        if (songs.isNotEmpty()) {
-                            SecondaryTextButton(
-                                text = stringResource(R.string.play),
-                                onClick = {
-                                    binder?.stopRadio()
-                                    binder?.player?.forcePlayFromBeginning(songs.map(Song::asMediaItem))
-                                }
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                BasicText(
+                                    text = stringResource(R.string.quick_picks),
+                                    style = typography.xxl.semiBold,
+                                    maxLines = 1
+                                )
+                                BasicText(
+                                    text = stringResource(R.string.quick_picks_subtitle),
+                                    style = typography.s.secondary,
+                                    maxLines = 2
+                                )
+                            }
+
+                            if (songs.isNotEmpty()) {
+                                SecondaryTextButton(
+                                    text = stringResource(R.string.play),
+                                    onClick = {
+                                        val queue = songs.map(Song::asMediaItem)
+                                        if (queue.isNotEmpty()) {
+                                            binder?.stopRadio()
+                                            binder?.player?.forcePlayAtIndex(
+                                                items = queue,
+                                                index = queue.indices.random()
+                                            )
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -621,7 +654,7 @@ fun QuickPicks(
                     if (songs.isNotEmpty()) {
                         item(key = "quick_picks_grid", contentType = "song_grid") {
                             LocalSongsSection(
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 songs = songs.toImmutableList(),
                                 keyPrefix = "quick_picks",
                                 widthFactor = widthFactor,
@@ -646,7 +679,7 @@ fun QuickPicks(
                         item(key = "speed_dial", contentType = "speed_dial") {
                             SpeedDialSection(
                                 revealed = revealedKeys["speed_dial"] == true,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 songs = speedDialSongs,
                                 currentMediaId = currentMediaId,
                                 playing = playing,
@@ -678,7 +711,7 @@ fun QuickPicks(
                         item(key = "keep_listening", contentType = "song_cards") {
                             LocalSongsSection(
                                 revealed = revealedKeys["keep_listening"] == true,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 title = stringResource(R.string.keep_listening),
                                 songs = keepListening,
                                 keyPrefix = "keep_listening",
@@ -731,7 +764,7 @@ fun QuickPicks(
                         item(key = "forgotten_favorites", contentType = "song_cards") {
                             LocalSongsSection(
                                 revealed = revealedKeys["forgotten_favorites"] == true,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 title = stringResource(R.string.forgotten_favorites),
                                 songs = forgotten,
                                 keyPrefix = "forgotten_favorites",
@@ -891,10 +924,14 @@ fun QuickPicks(
                                     .fillMaxWidth()
                                     .padding(vertical = 32.dp)
                             ) {
-                                ContainedLoadingIndicator(
-                                    containerColor = colorPalette.background2,
-                                    indicatorColor = colorPalette.accent
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorPalette.background2
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.padding(8.dp).size(28.dp)
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -923,7 +960,7 @@ fun QuickPicks(
                         item(key = "discover_sections", contentType = "discover") {
                             DiscoverSections(
                                 revealed = revealedKeys["discover_sections"] == true,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 page = page,
                                 moodGridState = moodGridState,
                                 widthFactor = widthFactor,
@@ -970,10 +1007,14 @@ fun QuickPicks(
                                     .fillMaxWidth()
                                     .padding(vertical = 16.dp)
                             ) {
-                                ContainedLoadingIndicator(
-                                    containerColor = colorPalette.background2,
-                                    indicatorColor = colorPalette.accent
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorPalette.background2
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.padding(8.dp).size(28.dp)
+                                    )
+                                }
                             }
                         }
                     }

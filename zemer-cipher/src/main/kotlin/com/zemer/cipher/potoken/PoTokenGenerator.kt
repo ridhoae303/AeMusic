@@ -27,7 +27,7 @@ object PoTokenGenerator {
     private var webPoTokenGenerator: PoTokenWebView? = null
 
     suspend fun getWebClientPoToken(videoId: String, sessionId: String): PoTokenResult? {
-        Timber.tag(TAG).d("getWebClientPoToken called: videoId=$videoId, sessionId=$sessionId")
+        Timber.tag(TAG).d("getWebClientPoToken called for a media item")
         Timber.tag(TAG).d("WebView state: supported=$webViewSupported, badImpl=$webViewBadImpl")
         if (!webViewSupported || webViewBadImpl) {
             Timber.tag(TAG).d("WebView not available: supported=$webViewSupported, badImpl=$webViewBadImpl")
@@ -51,7 +51,7 @@ object PoTokenGenerator {
                         webPoTokenGenerator?.close()
                     }
                 } catch (closeEx: Exception) {
-                    Timber.tag(TAG).e(closeEx, "Exception closing PoTokenWebView during timeout cleanup")
+                    Timber.tag(TAG).e("Exception closing PoTokenWebView during timeout cleanup (${closeEx.javaClass.simpleName})")
                 }
                 webPoTokenGenerator = null
                 webPoTokenSessionPot = null
@@ -59,10 +59,10 @@ object PoTokenGenerator {
             }
             null
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "poToken generation exception: ${e.javaClass.simpleName}: ${e.message}")
+            Timber.tag(TAG).e("poToken generation exception: ${e.javaClass.simpleName}")
             when (e) {
                 is BadWebViewException -> {
-                    Timber.tag(TAG).e(e, "Could not obtain poToken because WebView is broken")
+                    Timber.tag(TAG).e("Could not obtain poToken because WebView is broken (${e.javaClass.simpleName})")
                     webViewBadImpl = true
                     null
                 }
@@ -77,7 +77,7 @@ object PoTokenGenerator {
      * [PoTokenWebView.generatePoToken] was called
      */
     private suspend fun getWebClientPoToken(videoId: String, sessionId: String, forceRecreate: Boolean): PoTokenResult {
-        Timber.tag(TAG).d("Web poToken requested: videoId=$videoId, sessionId=$sessionId")
+        Timber.tag(TAG).d("Web poToken requested for a media item")
 
         val (poTokenGenerator, sessionPot, hasBeenRecreated) =
             webPoTokenGenLock.withLock {
@@ -122,7 +122,7 @@ object PoTokenGenerator {
                     webPoTokenGenerator = newGenerator
                     webPoTokenSessionPot = newSessionPot
                     webPoTokenSessionId = sessionId
-                    Timber.tag(TAG).d("Session poToken generated for sessionId=${sessionId.take(20)}...")
+                    Timber.tag(TAG).d("Session poToken generated successfully")
                 }
 
                 Triple(webPoTokenGenerator!!, webPoTokenSessionPot!!, shouldRecreate)
@@ -139,12 +139,12 @@ object PoTokenGenerator {
                 // retry, this time recreating the [webPoTokenGenerator] from scratch;
                 // this might happen for example if the app goes in the background and the WebView
                 // content is lost
-                Timber.tag(TAG).e(throwable, "Failed to obtain poToken, retrying")
+                Timber.tag(TAG).e("Failed to obtain poToken (${throwable.javaClass.simpleName}); retrying")
                 return getWebClientPoToken(videoId = videoId, sessionId = sessionId, forceRecreate = true)
             }
         }
 
-        Timber.tag(TAG).d("poToken generated successfully: session=${sessionPot.take(20)}..., video=${videoPot.take(20)}...")
+        Timber.tag(TAG).d("poToken pair generated successfully")
 
         // Binding verified against the live CDN (tests/pot-probe.mjs): googlevideo serves only the
         // first 1 MiB of a stream unless the URL's pot= is bound to the VIDEO ID — a visitorData-bound

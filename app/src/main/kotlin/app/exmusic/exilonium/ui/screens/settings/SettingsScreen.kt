@@ -2,8 +2,13 @@
 
 package app.exmusic.exilonium.ui.screens.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,10 +24,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,28 +57,69 @@ import app.exmusic.exilonium.ui.components.themed.Scaffold
 import app.exmusic.exilonium.ui.components.themed.Slider
 import app.exmusic.exilonium.ui.components.themed.Switch
 import app.exmusic.exilonium.ui.components.themed.ValueSelectorDialog
-import app.exmusic.exilonium.ui.screens.GlobalRoutes
 import app.exmusic.exilonium.ui.screens.Route
 import app.exmusic.exilonium.utils.color
 import app.exmusic.exilonium.utils.performTickHaptic
 import app.exmusic.exilonium.utils.performToggleHaptic
+import kotlinx.coroutines.delay
 import app.exmusic.exilonium.utils.rememberHapticFeedback
 import app.exmusic.exilonium.utils.secondary
 import app.exmusic.exilonium.utils.semiBold
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 
+object SettingsShortcutState {
+    var isOpen by mutableStateOf(false)
+    var pendingTab by mutableIntStateOf(-1)
+    var pendingFocusItem by mutableStateOf<String?>(null)
+    var requestNonce by mutableIntStateOf(0)
+
+    fun request(tab: Int, focusItem: String) {
+        pendingTab = tab.coerceIn(0, 7)
+        pendingFocusItem = focusItem
+        requestNonce++
+    }
+}
+
 @Route
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(initialTab: Int = 0, initialFocusItem: String? = null) {
+    DisposableEffect(Unit) {
+        SettingsShortcutState.isOpen = true
+        onDispose { SettingsShortcutState.isOpen = false }
+    }
     val saveableStateHolder = rememberSaveableStateHolder()
-    val (tabIndex, onTabChanged) = rememberSaveable { mutableIntStateOf(0) }
+    val (tabIndex, onTabChanged) = rememberSaveable {
+        mutableIntStateOf(initialTab.coerceIn(0, 7))
+    }
+    var focusedItem by rememberSaveable {
+        mutableStateOf(initialFocusItem)
+    }
+    val shortcutNonce = SettingsShortcutState.requestNonce
+    LaunchedEffect(shortcutNonce) {
+        val targetTab = SettingsShortcutState.pendingTab
+        val targetItem = SettingsShortcutState.pendingFocusItem
+        if (targetTab in 0..7 && targetItem != null) {
+            onTabChanged(targetTab)
+            focusedItem = targetItem
+            SettingsShortcutState.pendingTab = -1
+            SettingsShortcutState.pendingFocusItem = null
+            delay(2_600)
+            if (focusedItem == targetItem) focusedItem = null
+        }
+    }
+    LaunchedEffect(initialTab, initialFocusItem) {
+        if (initialFocusItem != null) {
+            onTabChanged(initialTab.coerceIn(0, 7))
+            focusedItem = initialFocusItem
+            delay(2_600)
+            if (focusedItem == initialFocusItem) focusedItem = null
+        }
+    }
 
     PersistMapCleanup("settings/")
 
-    RouteHandler {
-        GlobalRoutes()
-
+    RouteHandler(updateRootRouter = false) {
         Content {
             Scaffold(
                 key = "settings",
@@ -79,25 +128,25 @@ fun SettingsScreen() {
                 tabIndex = tabIndex,
                 onTabChange = onTabChanged,
                 tabColumnContent = {
-                    tab(0, R.string.appearance, R.drawable.color_palette, canHide = false)
-                    tab(1, R.string.player, R.drawable.play, canHide = false)
-                    tab(2, R.string.lyrics, R.drawable.musical_notes, canHide = false)
-                    tab(3, R.string.cache, R.drawable.server, canHide = false)
-                    tab(4, R.string.database, R.drawable.server, canHide = false)
-                    tab(5, R.string.sync, R.drawable.sync, canHide = false)
-                    tab(6, R.string.other, R.drawable.shapes, canHide = false)
+                    tab(0, R.string.general, R.drawable.shapes, canHide = false)
+                    tab(1, R.string.appearance, R.drawable.color_palette, canHide = false)
+                    tab(2, R.string.player, R.drawable.play, canHide = false)
+                    tab(3, R.string.lyrics, R.drawable.musical_notes, canHide = false)
+                    tab(4, R.string.cache, R.drawable.server, canHide = false)
+                    tab(5, R.string.database, R.drawable.server, canHide = false)
+                    tab(6, R.string.sync, R.drawable.sync, canHide = false)
                     tab(7, R.string.about, R.drawable.information, canHide = false)
                 }
             ) { currentTabIndex ->
                 saveableStateHolder.SaveableStateProvider(currentTabIndex) {
                     when (currentTabIndex) {
-                        0 -> AppearanceSettings()
-                        1 -> PlayerSettings()
-                        2 -> LyricsSettings()
-                        3 -> CacheSettings()
-                        4 -> DatabaseSettings()
-                        5 -> SyncSettings()
-                        6 -> OtherSettings()
+                        0 -> OtherSettings(highlightItem = focusedItem)
+                        1 -> AppearanceSettings()
+                        2 -> PlayerSettings(highlightItem = focusedItem)
+                        3 -> LyricsSettings()
+                        4 -> CacheSettings()
+                        5 -> DatabaseSettings()
+                        6 -> SyncSettings()
                         7 -> About()
                     }
                 }
@@ -113,6 +162,7 @@ inline fun <reified T : Enum<T>> EnumValueSelectorSettingsEntry(
     noinline onValueSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     isEnabled: Boolean = true,
+    highlighted: Boolean = false,
     noinline valueText: @Composable (T) -> String = { it.name },
     noinline trailingContent: (@Composable () -> Unit)? = null
 ) = ValueSelectorSettingsEntry(
@@ -122,6 +172,7 @@ inline fun <reified T : Enum<T>> EnumValueSelectorSettingsEntry(
     onValueSelect = onValueSelect,
     modifier = modifier,
     isEnabled = isEnabled,
+    highlighted = highlighted,
     valueText = valueText,
     trailingContent = trailingContent
 )
@@ -136,6 +187,7 @@ fun <T> ValueSelectorSettingsEntry(
     text: String? = null,
     isEnabled: Boolean = true,
     usePadding: Boolean = true,
+    highlighted: Boolean = false,
     valueText: @Composable (T) -> String = { it.toString() },
     trailingContent: (@Composable () -> Unit)? = null
 ) {
@@ -157,7 +209,8 @@ fun <T> ValueSelectorSettingsEntry(
         onClick = { isShowingDialog = true },
         isEnabled = isEnabled,
         trailingContent = trailingContent,
-        usePadding = usePadding
+        usePadding = usePadding,
+        highlighted = highlighted
     )
 }
 
@@ -169,7 +222,8 @@ fun SwitchSettingsEntry(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     isEnabled: Boolean = true,
-    usePadding: Boolean = true
+    usePadding: Boolean = true,
+    highlighted: Boolean = false
 ) {
     val haptic = rememberHapticFeedback()
     SettingsEntry(
@@ -183,7 +237,8 @@ fun SwitchSettingsEntry(
         },
         isEnabled = isEnabled,
         usePadding = usePadding,
-        hapticOnClick = false
+        hapticOnClick = false,
+        highlighted = highlighted
     ) {
         Switch(isChecked = isChecked)
     }
@@ -274,34 +329,69 @@ fun SettingsEntry(
     isEnabled: Boolean = true,
     usePadding: Boolean = true,
     hapticOnClick: Boolean = true,
+    highlighted: Boolean = false,
     trailingContent: @Composable (() -> Unit)? = null
 ) {
     val haptic = rememberHapticFeedback()
+    val (colorPalette, typography) = LocalAppearance.current
+    val glowStrength by animateFloatAsState(
+        targetValue = if (highlighted) 1f else 0f,
+        animationSpec = if (highlighted) {
+            keyframes {
+                durationMillis = 2_400
+                0f at 0
+                1f at 300
+                0.35f at 750
+                1f at 1_200
+                0.35f at 1_650
+                0.85f at 2_050
+                0f at 2_400
+            }
+        } else {
+            tween(durationMillis = 320)
+        },
+        label = "settings-shortcut-glow"
+    )
+    val entryBackground by animateColorAsState(
+        targetValue = if (glowStrength > 0f) {
+            colorPalette.accent.copy(alpha = 0.14f + 0.24f * glowStrength)
+        } else {
+            colorPalette.background1
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "settings-shortcut-highlight"
+    )
     Row(
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .clip(RoundedCornerShape(25))
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(entryBackground)
+            .border(
+                width = if (glowStrength > 0.02f) 2.dp else 0.dp,
+                color = colorPalette.accent.copy(alpha = 0.9f * glowStrength),
+                shape = RoundedCornerShape(18.dp)
+            )
             .clickable(enabled = isEnabled) {
                 if (hapticOnClick) haptic.performTickHaptic()
                 onClick()
             }
             .alpha(if (isEnabled) 1f else 0.5f)
-            .let { if (usePadding) it.padding(start = 32.dp, end = 16.dp) else it }
-            .padding(vertical = 16.dp)
-            .fillMaxWidth()
+            .padding(horizontal = if (usePadding) 16.dp else 12.dp, vertical = 13.dp)
     ) {
-        val (colorPalette, typography) = LocalAppearance.current
-
         Column(modifier = Modifier.weight(1f)) {
             BasicText(
                 text = title,
-                style = typography.xs.semiBold.copy(color = colorPalette.text)
+                style = typography.xs.semiBold.copy(color = colorPalette.text),
+                maxLines = 2
             )
 
             if (text != null) BasicText(
                 text = text,
-                style = typography.xs.semiBold.secondary
+                style = typography.xs.secondary,
+                maxLines = 2
             )
         }
 
@@ -364,7 +454,7 @@ fun SettingsCategoryScreen(
             .let { if (scrollState != null) it.verticalScroll(state = scrollState) else it }
             .padding(
                 LocalPlayerAwareWindowInsets.current
-                    .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                    .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                     .asPaddingValues()
             )
     ) {

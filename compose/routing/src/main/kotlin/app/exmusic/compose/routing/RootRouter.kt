@@ -38,19 +38,34 @@ private val defaultTransitionSpec: TransitionSpec<Route?> = {
 fun RouteHandler(
     modifier: Modifier = Modifier,
     listenToGlobalEmitter: Boolean = true,
+    updateRootRouter: Boolean = listenToGlobalEmitter,
     transitionSpec: TransitionSpec<Route?> = defaultTransitionSpec,
+    restoreRouteState: Boolean = true,
     content: @Composable RouteHandlerScope.() -> Unit
 ) {
-    var child: Route? by rememberSaveable { mutableStateOf(null) }
-
-    RouteHandler(
-        child = child,
-        setChild = { child = it },
-        listenToGlobalEmitter = listenToGlobalEmitter,
-        transitionSpec = transitionSpec,
-        modifier = modifier,
-        content = content
-    )
+    if (restoreRouteState) {
+        var child: Route? by rememberSaveable { mutableStateOf(null) }
+        RouteHandler(
+            child = child,
+            setChild = { child = it },
+            listenToGlobalEmitter = listenToGlobalEmitter,
+            updateRootRouter = updateRootRouter,
+            transitionSpec = transitionSpec,
+            modifier = modifier,
+            content = content
+        )
+    } else {
+        var child: Route? by remember { mutableStateOf(null) }
+        RouteHandler(
+            child = child,
+            setChild = { child = it },
+            listenToGlobalEmitter = listenToGlobalEmitter,
+            updateRootRouter = updateRootRouter,
+            transitionSpec = transitionSpec,
+            modifier = modifier,
+            content = content
+        )
+    }
 }
 
 interface Router {
@@ -138,6 +153,7 @@ private fun RouteHandler(
     setChild: (Route?) -> Unit,
     modifier: Modifier = Modifier,
     listenToGlobalEmitter: Boolean = true,
+    updateRootRouter: Boolean = listenToGlobalEmitter,
     transitionSpec: TransitionSpec<Route?> = defaultTransitionSpec,
     content: @Composable RouteHandlerScope.() -> Unit
 ) = ProvideRootRouter {
@@ -200,7 +216,9 @@ private fun RouteHandler(
             (it != null && transitionState.currentState != transitionState.targetState)
 
         LaunchedEffect(predictiveBackProgress, scope) {
-            if (predictiveBackProgress == null && scope.child == null) router.current = scope
+            if (updateRootRouter && predictiveBackProgress == null && scope.child == null) {
+                router.current = scope
+            }
         }
 
         Box(

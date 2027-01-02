@@ -79,13 +79,13 @@ fun itemFromSearchResult(
                 ?.text
                 ?: otherRuns.lastToken?.takeIf { ':' in it }
 
-            val isVideo = endpoint
+            val isSong = endpoint
                 .watchEndpointMusicSupportedConfigs
                 ?.watchEndpointMusicConfig
                 ?.musicVideoType
-                ?.let { it != MUSIC_VIDEO_TYPE_ATV } == true
+                ?.let { it == MUSIC_VIDEO_TYPE_ATV || it == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK" } == true
 
-            if (isVideo) Innertube.VideoItem(
+            if (!isSong) Innertube.VideoItem(
                 info = info,
                 authors = authors,
                 viewsText = otherRuns.lastToken?.takeIf { ':' !in it },
@@ -155,13 +155,13 @@ fun itemFromSearchResult(card: MusicCardShelfRenderer): Innertube.Item? = runCat
             val authors: List<Innertube.Info<NavigationEndpoint.Endpoint.Browse>>? =
                 subtitle.byLine?.map(Innertube::Info)
 
-            val isVideo = endpoint
+            val isSong = endpoint
                 .watchEndpointMusicSupportedConfigs
                 ?.watchEndpointMusicConfig
                 ?.musicVideoType
-                ?.let { it != MUSIC_VIDEO_TYPE_ATV } == true
+                ?.let { it == MUSIC_VIDEO_TYPE_ATV || it == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK" } == true
 
-            if (isVideo) Innertube.VideoItem(
+            if (!isSong) Innertube.VideoItem(
                 info = info,
                 authors = authors,
                 viewsText = subtitle.lastToken?.takeIf { ':' !in it },

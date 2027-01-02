@@ -45,7 +45,12 @@ fun Innertube.SongItem.Companion.from(content: MusicShelfRenderer.Content) = run
                 ?.text,
         explicit = content.musicResponsiveListItemRenderer?.badges.isExplicit,
         thumbnail = content.thumbnail
-    ).takeIf { it.info?.endpoint?.videoId != null }
+    ).takeIf { song ->
+        val endpoint = song.info?.endpoint ?: return@takeIf false
+        val type = endpoint.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType
+        endpoint.videoId != null && (type == "MUSIC_VIDEO_TYPE_ATV" ||
+            type == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK")
+    }
 }.getOrNull()
 
 fun Innertube.VideoItem.Companion.from(content: MusicShelfRenderer.Content) = runCatching {
@@ -70,7 +75,14 @@ fun Innertube.VideoItem.Companion.from(content: MusicShelfRenderer.Content) = ru
             ?.text,
         // what Music lists for a video is a crop of the frame; YouTube serves the whole one
         thumbnail = info?.endpoint?.videoId?.let(::videoThumbnail) ?: content.thumbnail
-    ).takeIf { it.info?.endpoint?.videoId != null }
+    ).takeIf { video ->
+        val endpoint = video.info?.endpoint ?: return@takeIf false
+        val type = endpoint.watchEndpointMusicSupportedConfigs
+            ?.watchEndpointMusicConfig
+            ?.musicVideoType
+        endpoint.videoId != null && type != "MUSIC_VIDEO_TYPE_ATV" &&
+            type != "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"
+    }
 }.getOrNull()
 
 fun Innertube.AlbumItem.Companion.from(content: MusicShelfRenderer.Content) = runCatching {

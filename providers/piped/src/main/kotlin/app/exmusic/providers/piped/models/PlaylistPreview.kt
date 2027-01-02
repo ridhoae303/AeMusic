@@ -36,12 +36,12 @@ data class Playlist(
 ) {
     @Serializable
     data class Video(
-        val url: String, // not a real url, why?
+        val url: String, // Placeholder value; this is not a routable URL.
         val title: String,
         @SerialName("thumbnail")
         val thumbnailUrl: UrlString,
         val uploaderName: String,
-        val uploaderUrl: String, // not a real url either
+        val uploaderUrl: String, // Placeholder value; this is not a routable URL.
         @SerialName("uploaderAvatar")
         val uploaderAvatarUrl: UrlString,
         @SerialName("duration")

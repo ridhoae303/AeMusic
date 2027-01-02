@@ -65,7 +65,7 @@ fun Player?.DisposableListener(
 fun Player?.positionAndDurationState(
     delay: Duration = 500.milliseconds
 ): State<Pair<Long, Long>> {
-    val state = remember {
+    val state = remember(this) {
         mutableStateOf(this?.let { currentPosition to duration } ?: (0L to 0L))
     }
     var isPlaying by remember(this) { mutableStateOf(this?.isPlaying == true) }
@@ -74,6 +74,14 @@ fun Player?.positionAndDurationState(
         object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                state.value = player.currentPosition to player.duration
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                state.value = player.currentPosition to player.duration
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 state.value = player.currentPosition to player.duration
             }
 
@@ -86,9 +94,18 @@ fun Player?.positionAndDurationState(
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
-                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+                if (reason != Player.DISCONTINUITY_REASON_SEEK &&
+                    reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                ) return
                 state.value = player.currentPosition to player.duration
             }
+        }
+    }
+
+    LaunchedEffect(this) {
+        this@positionAndDurationState?.run {
+            state.value = currentPosition to duration
+            isPlaying = this.isPlaying
         }
     }
 

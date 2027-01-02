@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -97,7 +97,7 @@ fun SongItem(
     modifier = modifier,
     thumbnailUrl = song.thumbnail?.size(thumbnailSize.px),
     title = song.info?.name,
-    authors = song.authors?.joinToString("") { it.name.orEmpty() },
+    authors = song.authors?.mapNotNull { it.name?.takeIf(String::isNotBlank) }?.joinToString(", "),
     duration = song.durationText,
     explicit = song.explicit,
     thumbnailSize = thumbnailSize,

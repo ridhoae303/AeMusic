@@ -259,6 +259,12 @@ data class Context(
          * that signature — NewPipe's own master cannot parse the current player, and yt-dlp's web
          * client returns no audio formats either.
          */
+        val MusicPlaybackContexts
+            get() = listOf(
+                DefaultAndroidMusic,
+                DefaultWeb
+            )
+
         val PlaybackContexts
             get() = listOf(
                 DefaultVisionOS,

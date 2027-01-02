@@ -20,6 +20,16 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * A directly playable stream, resolved straight from the YouTube Music API.
  */
+enum class PlaybackMediaType {
+    SONG,
+    VIDEO
+}
+
+fun PlayerResponse.matchesMediaType(expected: PlaybackMediaType): Boolean = when (expected) {
+    PlaybackMediaType.SONG,
+    PlaybackMediaType.VIDEO -> true
+}
+
 data class PlaybackData(
     val format: PlayerResponse.StreamingData.AdaptiveFormat,
     val url: String,
@@ -109,9 +119,11 @@ suspend fun Innertube.servesBytes(url: String, headers: Map<String, String>): Bo
 suspend fun Innertube.playback(
     videoId: String,
     playlistId: String? = null,
-    contexts: List<Context> = Context.PlaybackContexts
+    contexts: List<Context> = Context.PlaybackContexts,
+    audioQuality: String = "auto",
+    expectedMediaType: PlaybackMediaType? = null
 ): Result<PlaybackData>? = runCatchingCancellable {
-    tryContexts(videoId, playlistId, contexts)
+    tryContexts(videoId, playlistId, contexts, audioQuality, expectedMediaType)
         .onSuccess { BotGate.clear() }
         .recoverCatching { error ->
             if (!error.isBotCheck) throw error
@@ -124,7 +136,7 @@ suspend fun Innertube.playback(
 
             logger.info("Visitor id rejected as a bot, minting a new one and retrying $videoId")
 
-            tryContexts(videoId, playlistId, contexts)
+            tryContexts(videoId, playlistId, contexts, audioQuality, expectedMediaType)
                 .onSuccess { BotGate.clear() }
                 .getOrThrow()
         }
@@ -175,7 +187,9 @@ object BotGate {
 private suspend fun Innertube.tryContexts(
     videoId: String,
     playlistId: String?,
-    contexts: List<Context>
+    contexts: List<Context>,
+    audioQuality: String,
+    expectedMediaType: PlaybackMediaType?
 ): Result<PlaybackData> {
     var lastError: Throwable = NoPlayableFormatException(videoId)
 
@@ -195,16 +209,17 @@ private suspend fun Innertube.tryContexts(
             resolve(
                 videoId = videoId,
                 playlistId = playlistId,
-                context = context
+                context = context,
+                audioQuality = audioQuality,
+                expectedMediaType = expectedMediaType
             )
         } ?: throw CancellationException("Cancelled while resolving $videoId")
 
         result.onSuccess { playback ->
             val isLast = index == worthTrying.lastIndex
-
             if (isLast || servesBytes(playback.url, playback.streamHeaders)) return result
 
-            logger.warn("Client ${context.client.id} resolved $videoId to a URL the CDN refused")
+            logger.warn("Client ${context.client.id} resolved $videoId to a URL the CDN would not serve")
             RecentFailures.mark(videoId, context.client.id)
             lastError = UnservableStreamException(videoId, context.client.id)
         }.onFailure {
@@ -227,7 +242,9 @@ val Throwable.isBotCheck: Boolean
 private suspend fun Innertube.resolve(
     videoId: String,
     playlistId: String?,
-    context: Context
+    context: Context,
+    audioQuality: String,
+    expectedMediaType: PlaybackMediaType?
 ): PlaybackData {
     logger.info("Resolving $videoId as ${context.client.clientName} ${context.client.clientVersion}")
 
@@ -257,10 +274,16 @@ private suspend fun Innertube.resolve(
     response.videoDetails?.videoId?.let {
         if (it != videoId) throw VideoIdMismatchException(expected = videoId, actual = it)
     }
+    if (expectedMediaType != null && !response.matchesMediaType(expectedMediaType)) {
+        throw PlaybackMediaTypeMismatchException(
+            expected = expectedMediaType,
+            actual = response.videoDetails?.musicVideoType
+        )
+    }
 
     val streamingData = response.streamingData ?: throw NoPlayableFormatException(videoId)
 
-    val format = streamingData.highestQualityPlayableFormat
+    val format = streamingData.selectAudioFormat(audioQuality, requireDirectUrl = true)
         ?: throw NoPlayableFormatException(videoId)
 
     return PlaybackData(
@@ -292,6 +315,9 @@ class UnservableStreamException(videoId: String, clientKey: String) :
 
 class VideoIdMismatchException(expected: String, actual: String) :
     PlaybackResolutionException("Expected video $expected, but got $actual")
+
+class PlaybackMediaTypeMismatchException(expected: PlaybackMediaType, actual: String?) :
+    PlaybackResolutionException("Expected $expected playback, but got ${actual ?: "unknown"}")
 
 class LoginRequiredPlaybackException(reason: String?) :
     PlaybackResolutionException(reason ?: "Login required")

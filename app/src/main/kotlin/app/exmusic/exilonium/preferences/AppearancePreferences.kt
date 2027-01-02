@@ -34,6 +34,7 @@ object AppearancePreferences : GlobalPreferencesHolder() {
     var aurora by boolean(true)
     var thumbnailRoundness by enum(ThumbnailRoundness.Medium)
     var fontFamily by enum(BuiltInFontFamily.Poppins)
+    var appLanguageTag by string("", name = "appLanguageTag")
     var applyFontPadding by boolean(false)
     val isShowingThumbnailInLockscreenProperty = boolean(true)
     var isShowingThumbnailInLockscreen by isShowingThumbnailInLockscreenProperty
@@ -41,6 +42,15 @@ object AppearancePreferences : GlobalPreferencesHolder() {
     var maxThumbnailSize by int(1920)
     var hideExplicit by boolean(false)
     var autoPip by boolean(false)
+    var touchEffectsEnabled by boolean(true)
+    private var hasMigratedAutoPipDefaultV2 by boolean(false)
     var openPlayer by boolean(true)
+
+    init {
+        if (!hasMigratedAutoPipDefaultV2) {
+            autoPip = false
+            hasMigratedAutoPipDefaultV2 = true
+        }
+    }
     var hapticFeedback by boolean(true)
 }

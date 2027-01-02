@@ -8,11 +8,14 @@ import io.ktor.http.Url
 suspend fun Innertube.albumPage(body: BrowseBody) =
     playlistPage(body)
         ?.map { album ->
-            album.url?.let {
-                playlistPage(body = BrowseBody(browseId = "VL${Url(it).parameters["list"]}"))
-                    ?.getOrNull()
-                    ?.let { playlist -> album.copy(songsPage = playlist.songsPage) }
-            } ?: album
+            if (!album.songsPage?.items.isNullOrEmpty()) return@map album
+            val listId = album.url?.let { runCatching { Url(it).parameters["list"] }.getOrNull() }
+                ?.takeIf(String::isNotBlank)
+                ?: return@map album
+            playlistPage(body = BrowseBody(browseId = "VL$listId"))
+                ?.getOrNull()
+                ?.let { playlist -> album.copy(songsPage = playlist.songsPage) }
+                ?: album
         }
         ?.map { album ->
             album.copy(

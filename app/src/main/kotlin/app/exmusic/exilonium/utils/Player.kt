@@ -34,14 +34,14 @@ fun Player.seamlessPlay(mediaItem: MediaItem) =
     if (mediaItem.mediaId == currentMediaItem?.mediaId) safeClearQueue() else forcePlay(mediaItem)
 
 fun Player.shuffleQueue() {
-    val current = currentMediaItemIndex
-    val count = mediaItemCount
-    if (count <= 2 || current !in 0 until count - 1) return
+    val mediaItems = currentTimeline
+        .mediaItems
+        .toMutableList()
+        .apply { removeAt(currentMediaItemIndex) }
+        .shuffled()
 
-    // Shuffle only upcoming tracks so played history and current song stay intact.
-    val upcoming = currentTimeline.mediaItems.subList(current + 1, count).shuffled()
-    removeMediaItems(current + 1, count)
-    addMediaItems(upcoming)
+    safeClearQueue()
+    addMediaItems(mediaItems)
 }
 
 fun Player.forcePlay(mediaItem: MediaItem) {
@@ -63,7 +63,7 @@ fun Player.forcePlayAtIndex(
 
 fun Player.forcePlayFromBeginning(items: List<MediaItem>) = forcePlayAtIndex(items, 0)
 
-@Suppress("NestedBlockDepth") // TODO
+@Suppress("NestedBlockDepth")
 fun Player.forceSeekToPrevious(
     hideExplicit: Boolean = AppearancePreferences.hideExplicit,
     seekToStart: Boolean = true

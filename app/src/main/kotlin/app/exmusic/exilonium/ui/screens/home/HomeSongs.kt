@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CornerSize
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
@@ -156,8 +156,9 @@ fun HomeSongs(
     ) {
         LazyColumn(
             state = lazyListState,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues()
         ) {
             item(
@@ -268,8 +269,7 @@ fun HomeSongs(
                                     items.indexOf(song)
                                 )
                             }
-                        )
-                        .animateItem(),
+                        ),
                     song = song,
                     thumbnailSize = Dimensions.thumbnails.song,
                     onThumbnailContent = if (sortBy == SongSortBy.PlayTime) {

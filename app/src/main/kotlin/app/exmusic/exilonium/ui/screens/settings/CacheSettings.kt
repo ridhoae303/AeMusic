@@ -22,6 +22,7 @@ import app.exmusic.exilonium.LocalPlayerServiceBinder
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.preferences.PlayerPreferences
+import app.exmusic.exilonium.service.PrecacheService
 import app.exmusic.exilonium.ui.components.themed.LinearProgressIndicator
 import app.exmusic.exilonium.ui.components.themed.SecondaryTextButton
 import app.exmusic.exilonium.ui.screens.Route
@@ -84,6 +85,35 @@ fun CacheSettings() = with(DataPreferences) {
                 )
             }
         }
+        binder?.offlineCache?.let { cache ->
+            var offlineCacheSize by remember(cache) { mutableLongStateOf(cache.cacheSpace) }
+            val formattedSize = remember(offlineCacheSize) {
+                Formatter.formatShortFileSize(context, offlineCacheSize)
+            }
+
+            SettingsGroup(
+                title = stringResource(R.string.offline_download_cache),
+                description = stringResource(R.string.offline_download_cache_description),
+                trailingContent = {
+                    SecondaryTextButton(
+                        text = stringResource(R.string.clear),
+                        onClick = {
+                            PrecacheService.clearOfflineDownloads(context)
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    cache.keys.toList().forEach(cache::removeResource)
+                                }
+                                offlineCacheSize = cache.cacheSpace
+                            }
+                        },
+                        modifier = Modifier.padding(end = 12.dp)
+                    )
+                }
+            ) {
+                SettingsDescription(text = formattedSize)
+            }
+        }
+
         binder?.cache?.let { cache ->
             var diskCacheSize by remember(cache) { mutableLongStateOf(cache.cacheSpace) }
             val formattedSize = remember(diskCacheSize) {

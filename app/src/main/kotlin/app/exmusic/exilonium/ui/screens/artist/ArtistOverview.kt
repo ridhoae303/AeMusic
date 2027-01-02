@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -82,7 +82,7 @@ fun ArtistOverview(
     val menuState = LocalMenuState.current
     val windowInsets = LocalPlayerAwareWindowInsets.current
 
-    val endPaddingValues = windowInsets.only(WindowInsetsSides.End).asPaddingValues()
+    val endPaddingValues = windowInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
 
     val scrollState = rememberScrollState()
 

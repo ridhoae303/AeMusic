@@ -20,6 +20,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
+
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
@@ -49,52 +52,113 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Configure signing keystore
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-            printf "storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
-              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEYSTORE_ALIAS" "$ANDROID_KEYSTORE_PASSWORD" > keystore.properties
-            echo "Keystore configured from repository secrets."
-          else
-            echo "No keystore secret found. Building unsigned release."
+          set -euo pipefail
+
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || \
+                -z "${ANDROID_KEYSTORE_PASSWORD:-}" || \
+                -z "${ANDROID_KEYSTORE_ALIAS:-}" ]]; then
+            echo "::warning::Release signing secrets are not configured. The release APKs will be built unsigned; publishing a GitHub Release will be skipped."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/exmusic-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEYSTORE_ALIAS" >/dev/null
+
+          {
+            echo "ANDROID_KEYSTORE=$KEYSTORE_PATH"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEYSTORE_ALIAS=$ANDROID_KEYSTORE_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          } >> "$GITHUB_ENV"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Build release APKs
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Prepare APKs
+      - name: Verify and prepare APKs
+        env:
+          RELEASE_SIGNED: ${{ steps.signing.outputs.configured }}
         run: |
-          mkdir -p release_assets
-          cp app/build/outputs/apk/*/release/*.apk release_assets/
-          ls -la release_assets/
+          set -euo pipefail
 
-      - name: Read changelog
-        run: |
-          VERSION_CODE=$(grep -oP 'baseVersionCode\s*=.*?\?:\s*\K\d+' app/build.gradle.kts)
-          CHANGELOG_FILE="fastlane/metadata/android/en-US/changelogs/${VERSION_CODE}.txt"
-          if [ -f "$CHANGELOG_FILE" ]; then
-            cat "$CHANGELOG_FILE" > release_notes.txt
-          else
-            echo "Release notes" > release_notes.txt
+          mapfile -t APK_FILES < <(find app/build/outputs/apk -type f -path '*/release/*.apk' | sort)
+          if [ "${#APK_FILES[@]}" -ne 3 ]; then
+            printf 'Expected 3 release APKs, found %s\n' "${#APK_FILES[@]}" >&2
+            printf '%s\n' "${APK_FILES[@]}" >&2
+            exit 1
           fi
 
+          if [[ "$RELEASE_SIGNED" == "true" ]]; then
+            ANDROID_SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            : "${ANDROID_SDK_ROOT:?Android SDK path is not set}"
+            APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+            : "${APKSIGNER:?apksigner was not found in the Android SDK build-tools}"
+          else
+            echo "Preparing unsigned APK artifacts; no release signing key was configured."
+          fi
+
+          mkdir -p release_assets
+          for apk in "${APK_FILES[@]}"; do
+            if [[ "$RELEASE_SIGNED" == "true" ]]; then
+              "$APKSIGNER" verify --verbose "$apk"
+            fi
+            cp "$apk" release_assets/
+          done
+          ls -la release_assets/
+
+      - name: Upload unsigned release APKs
+        if: steps.signing.outputs.configured != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: exmusic-release-unsigned
+          path: release_assets/*.apk
+          if-no-files-found: error
+
+      - name: Read changelog
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          VERSION_CODE=$(grep -oP 'baseVersionCode\s*=.*?\?:\s*\K\d+' app/build.gradle.kts)
+          CHANGELOG_FILE="fastlane/metadata/android/en-US/changelogs/${VERSION_CODE}.txt"
+          if [ ! -s "$CHANGELOG_FILE" ]; then
+            echo "Missing release notes: $CHANGELOG_FILE" >&2
+            exit 1
+          fi
+          cp "$CHANGELOG_FILE" release_notes.txt
+
       - name: Create GitHub Release
+        if: steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
             VERSION_NAME=$(grep -oP 'version\s*=\s*"\K[^"]+' build.gradle.kts)
             TAG="v${VERSION_NAME}"
           fi
-          # `gh release create` has no --clobber; only `gh release upload` does. Create first, and
-          # fall back to uploading when a release for the tag already exists (a re-run).
-          gh release create "$TAG" release_assets/*.apk \
-            --title "$TAG" \
-            --notes-file release_notes.txt \
-            --latest || \
-          gh release upload "$TAG" release_assets/*.apk --clobber
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_assets/*.apk --clobber
+          else
+            gh release create "$TAG" release_assets/*.apk \
+              --title "$TAG" \
+              --notes-file release_notes.txt \
+              --latest
+          fi
+
+      - name: Remove signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/exmusic-release.keystore"

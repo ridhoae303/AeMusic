@@ -115,13 +115,36 @@ private val poppinsFonts = listOf(
 
 private val poppinsFontFamily = FontFamily(poppinsFonts)
 
+// User-provided Raleway Medium face. Bundled locally so it works offline and
+// does not depend on Google Fonts provider availability.
+private val ralewayFontFamily = FontFamily(
+    Font(
+        resId = R.font.raleway_medium,
+        weight = FontWeight.Medium
+    )
+)
+
 @Parcelize
 enum class BuiltInFontFamily(internal val googleFont: GoogleFont?) : Parcelable {
     Poppins(null),
+    Raleway(null),
     Roboto(GoogleFont("Roboto")),
     Montserrat(GoogleFont("Montserrat")),
     Nunito(GoogleFont("Nunito")),
     Rubik(GoogleFont("Rubik")),
+    Lato(GoogleFont("Lato")),
+    OpenSans(GoogleFont("Open Sans")),
+    Oswald(GoogleFont("Oswald")),
+    Merriweather(GoogleFont("Merriweather")),
+    PlayfairDisplay(GoogleFont("Playfair Display")),
+    SourceSans3(GoogleFont("Source Sans 3")),
+    Manrope(GoogleFont("Manrope")),
+    DMSans(GoogleFont("DM Sans")),
+    FiraSans(GoogleFont("Fira Sans")),
+    PTSans(GoogleFont("PT Sans")),
+    WorkSans(GoogleFont("Work Sans")),
+    SpaceGrotesk(GoogleFont("Space Grotesk")),
+    BebasNeue(GoogleFont("Bebas Neue")),
     System(null);
 
     companion object : Parceler<BuiltInFontFamily> {
@@ -170,6 +193,7 @@ fun typographyOf(
     val textStyle = TextStyle(
         fontFamily = when {
             fontFamily == BuiltInFontFamily.System -> FontFamily.Default
+            fontFamily == BuiltInFontFamily.Raleway -> ralewayFontFamily
             fontFamily.googleFont != null -> googleFontsFamilyFrom(fontFamily)
             else -> poppinsFontFamily
         },
@@ -183,3 +207,9 @@ fun typographyOf(
         fontFamily = fontFamily
     )
 }
+
+/** Applies the selected app font to the complete Material 3 type scale. */
+fun Typography.asMaterialTypography(): androidx.compose.material3.Typography =
+    androidx.compose.material3.Typography(
+        fontFamily = style.fontFamily ?: FontFamily.Default
+    )

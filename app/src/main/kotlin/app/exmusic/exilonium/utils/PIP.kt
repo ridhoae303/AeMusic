@@ -9,10 +9,6 @@ import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.util.Log
 import android.util.Rational
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -220,21 +216,12 @@ fun Pip(
 }
 
 @Composable
-fun <T : Any> KeyedCrossfade(
+fun <T : Any> KeyedContent(
     state: T,
-    modifier: Modifier = Modifier,
     content: @Composable (T) -> Unit
 ) {
     val saveableStateHolder = rememberSaveableStateHolder()
-
-    AnimatedContent(
-        targetState = state,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        label = "",
-        modifier = modifier
-    ) { currentState ->
-        saveableStateHolder.SaveableStateProvider(key = currentState) {
-            content(currentState)
-        }
+    saveableStateHolder.SaveableStateProvider(key = state) {
+        content(state)
     }
 }

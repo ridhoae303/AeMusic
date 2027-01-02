@@ -76,7 +76,6 @@ suspend fun Innertube.discoverPage() = runCatchingCancellable {
                     ?.items
                     ?.filterIsInstance<Innertube.SongItem>()
                     ?.map { song ->
-                        // Why, YouTube, why
                         song.copy(
                             authors = song.authors?.firstOrNull()?.let { listOf(it) } ?: emptyList()
                         )

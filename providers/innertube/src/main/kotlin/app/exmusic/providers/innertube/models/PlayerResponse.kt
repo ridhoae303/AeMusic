@@ -42,30 +42,47 @@ data class PlayerResponse(
         val expiresInSeconds: Long?
     ) {
         val highestQualityFormat: AdaptiveFormat?
-            get() = adaptiveFormats
-                ?.filter { it.url != null || it.signatureCipher != null }
-                ?.bestAudioFormat
+            get() = selectAudioFormat("auto")
+
+        /** Returns the requested playable audio-only format. */
+        fun selectAudioFormat(preference: String, requireDirectUrl: Boolean = false): AdaptiveFormat? {
+            val formats = adaptiveFormats
+                ?.filter { it.isAudio && (it.url != null || it.signatureCipher != null) }
+                ?.filter { !requireDirectUrl || it.url != null }
+                .orEmpty()
+            if (formats.isEmpty()) return null
+
+            val byBitrate = formats.sortedBy { it.averageBitrate ?: it.bitrate ?: 0L }
+            return when (preference) {
+                "high" -> byBitrate.last()
+                "standard" -> selectStandardAudioFormat(formats, byBitrate)
+                "data_saver" -> byBitrate.first()
+                else -> selectAutomaticAudioFormat(formats, byBitrate)
+            }
+        }
+
+        private fun selectStandardAudioFormat(
+            formats: List<AdaptiveFormat>,
+            byBitrate: List<AdaptiveFormat>
+        ): AdaptiveFormat = formats.firstOrNull { it.itag == AAC_ITAG }
+            ?: formats.minByOrNull {
+                kotlin.math.abs((it.averageBitrate ?: it.bitrate ?: 0L) - 128_000L)
+            }
+            ?: byBitrate[byBitrate.size / 2]
+
+        private fun selectAutomaticAudioFormat(
+            formats: List<AdaptiveFormat>,
+            byBitrate: List<AdaptiveFormat>
+        ): AdaptiveFormat = formats.firstOrNull { it.itag == OPUS_ITAG }
+            ?: formats.firstOrNull { it.itag == AAC_ITAG }
+            ?: byBitrate.last()
 
         /**
          * Only formats carrying a plain URL, i.e. those playable without solving the JavaScript
          * signature challenge.
          */
         val highestQualityPlayableFormat: AdaptiveFormat?
-            get() = adaptiveFormats
-                ?.filter { it.url != null }
-                ?.bestAudioFormat
-
-        /**
-         * Opus at 160k first, AAC at 128k second, and only then whatever is loudest in bits: the
-         * two named itags are the ones YouTube ships for music, and asking for them by name keeps
-         * the choice from turning on where they happen to sit in the list.
-         */
-        private val List<AdaptiveFormat>.bestAudioFormat: AdaptiveFormat?
-            get() = filter { it.isAudio }.ifEmpty { this }.let { formats ->
-                formats.firstOrNull { it.itag == OPUS_ITAG }
-                    ?: formats.firstOrNull { it.itag == AAC_ITAG }
-                    ?: formats.maxByOrNull { it.bitrate ?: 0L }
-            }
+            get() = selectAudioFormat("auto", requireDirectUrl = true)
 
         @Serializable
         data class AdaptiveFormat(
@@ -93,7 +110,8 @@ data class PlayerResponse(
 
     @Serializable
     data class VideoDetails(
-        val videoId: String?
+        val videoId: String?,
+        val musicVideoType: String? = null
     )
 }
 

@@ -40,7 +40,8 @@
 - Crossfade between tracks, volume normalization, skip silence, speed, and pitch controls
 - Background playback, sleep timer, PiP, Android Auto, Android TV, and slide-to-seek miniplayer
 - SponsorBlock skips non-music segments automatically
-- Automatic fallback across multiple YouTube clients, a built-in cipher solver, and `yt-dlp` if a track fails to play
+- Automatic fallback across multiple YouTube clients, a built-in cipher solver, NewPipeExtractor v0.27.2, and `yt-dlp` if a track fails to play
+- Stream quality options: Low, Normal, High, and Max
 
     </td>
     <td width="50%" valign="top">
@@ -51,7 +52,7 @@
 - Live search suggestions grouped by songs, albums, artists, and playlists
 - Word-by-word, line-synced, and plain lyrics from 12 sources with a manual picker and timing offset
 - Fullscreen lyrics with duet alignment, background vocals, and lockable controls
-- Local audio playback, local playlists, Piped sync, scheduled backups, and YouTube or CSV import
+- Local audio playback, local playlists, Piped sync, scheduled backups, YouTube or CSV import, and direct Spotify playlist metadata import (PKCE; no Spotify audio playback)
 - Opens YouTube and YouTube Music links directly
 
     </td>
@@ -63,7 +64,7 @@
 
 ## What's different from ViTune
 
-Relative to [ViTune](https://github.com/bartoostveen/ViTune): (trust me it more than the list below :p)
+Relative to [ViTune](https://github.com/bartoostveen/ViTune):
 
 - Crossfade between tracks and more configurable stream fallbacks (multiple YouTube clients, cipher solver, and existing `yt-dlp`)
 - Aurora player mode, glass queue sheet, Material 3 menus, and new app icons
@@ -73,7 +74,7 @@ Relative to [ViTune](https://github.com/bartoostveen/ViTune): (trust me it more 
 - Shared search bar with live playable suggestions and an All tab
 - Date-grouped history, shuffle on Songs, monthly listeners on artists, and copy title on long press
 - Sharper album art, manual cover refetch, clear cache button, and swipe to remove cached tracks
-- Scheduled automatic backups, CSV playlist import, and an in-app APK updater
+- Scheduled automatic backups, CSV and Spotify playlist import, Arabic UI/RTL support, and a configurable in-app APK update repository
 - Lower background battery use and faster playback recovery
 
 ---
@@ -114,6 +115,7 @@ Relative to [ViTune](https://github.com/bartoostveen/ViTune): (trust me it more 
 
 ---
 
+
 ## Install
 
 Requires Android 7.0+. Most phones should grab [`app-arm64-release.apk`](https://github.com/exilonium/eXMusic/releases/latest/download/app-arm64-release.apk). Use [`app-x64-release.apk`](https://github.com/exilonium/eXMusic/releases/latest/download/app-x64-release.apk) for emulators and Chromebooks, or [`app-universal-release.apk`](https://github.com/exilonium/eXMusic/releases/latest/download/app-universal-release.apk) if you are not sure.
@@ -130,13 +132,13 @@ Yes. It is free, open-source under GPL-3.0, and plays music without ads or a sub
 </details>
 
 <details>
-<summary>Do I need to sign in with a Google account?</summary>
-No. It works without an account. You can link a <a href="https://github.com/TeamPiped/Piped">Piped</a> account if you want playlist sync.
+<summary>Do I need to sign in?</summary>
+Some features, including Wrapper, require a signed-in account. Account integrations such as Piped can be linked separately for playlist sync.
 </details>
 
 <details>
 <summary>Can I import playlists from Spotify or other services?</summary>
-Yes. Export your playlist as a CSV with a tool like Exportify or TuneMyMusic, then open <b>Settings</b>, go to <b>Sync</b>, and choose <b>Import from CSV</b>. You can also import public YouTube playlists by URL.
+Yes. For Spotify, connect an app build configured with its Spotify Client ID, then paste a playlist link under <b>Settings</b> → <b>Import playlist</b>. eXMusic imports playlist metadata and matches tracks to YouTube Music; it does not play Spotify audio. CSV import remains available for exported playlists, and public YouTube playlists can be imported by URL.
 </details>
 
 <details>
@@ -195,6 +197,7 @@ Release builds read signing config from `keystore.properties` or `ANDROID_KEYSTO
 | [Metrolist](https://github.com/MetrolistGroup/Metrolist) | Stream resolution and quick picks |
 | [YouTube-Internal-Clients](https://github.com/zerodytrash/YouTube-Internal-Clients) | Client endpoint reference |
 | [ionicons](https://github.com/ionic-team/ionicons) | Icon set |
+| [AeMusic](https://github.com/ridhoae303/AeMusic) | Some features and visual enhancements inspired by AeMusic |
 
 ---
 

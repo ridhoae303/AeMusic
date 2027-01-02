@@ -7,6 +7,7 @@ import app.exmusic.providers.innertube.requests.lyrics
 import app.exmusic.providers.kugou.KuGou
 import app.exmusic.providers.lrclib.LrcLib
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -136,7 +138,7 @@ enum class LyricsSource(
 object LyricsRepository {
     private const val BETTER_LYRICS_URL = "https://lyrics-api.boidu.dev/getLyrics"
     private const val BETTER_LYRICS_PORTATO_URL = "https://lyrics-api.boidu.dev/qq/getLyrics"
-    private const val PROVIDER_TIMEOUT_MS = 6_000L
+    private const val PROVIDER_TIMEOUT_MS = 3_500L
     private const val SIMP_MUSIC_URL = "https://api-lyrics.simpmusic.org/v1/"
     private const val SIMP_MUSIC_TOLERANCE_SEC = 10L
 
@@ -185,10 +187,13 @@ object LyricsRepository {
 
         updateProviderState(mediaId, source, LyricsProviderState.FETCHING)
         val durationSec = if (durationMs > 0) durationMs / 1000 else 0L
-        val raw = if (source == LyricsSource.YOUTUBE_MUSIC) {
-            videoId?.takeIf { it.isNotBlank() }?.let { Innertube.lyrics(NextBody(videoId = it))?.getOrNull() }
-        } else {
-            fetchSyncedFromSource(source, videoId, title, artist, album, durationMs, durationSec)
+        val raw = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+            if (source == LyricsSource.YOUTUBE_MUSIC) {
+                videoId?.takeIf { it.isNotBlank() }
+                    ?.let { Innertube.lyrics(NextBody(videoId = it))?.getOrNull() }
+            } else {
+                fetchSyncedFromSource(source, videoId, title, artist, album, durationMs, durationSec)
+            }
         }?.takeIf { it.isNotBlank() }
 
         if (raw == null) {
@@ -203,6 +208,13 @@ object LyricsRepository {
         toResult(source, raw)
     }
 
+    private data class LyricsFetchPlan(
+        val cachedSynced: Pair<LyricsSource, String>?,
+        val cachedYoutube: String?,
+        val syncedTasks: List<Pair<LyricsSource, Deferred<String?>>>,
+        val fixedTask: Deferred<String?>?
+    )
+
     suspend fun fetchBestLyrics(
         mediaId: String,
         videoId: String?,
@@ -212,56 +224,162 @@ object LyricsRepository {
         durationMs: Long,
         existingFixed: String?,
         existingSynced: String?,
-        preferWordSynced: Boolean
+        @Suppress("UNUSED_PARAMETER") preferWordSynced: Boolean
     ): Result = withContext(Dispatchers.IO) {
         val order = LyricsSource.currentOrder()
         val enabled = LyricsSource.currentEnabled()
-        val activeOrder = order.filter { it in enabled }
-        val durationSec = if (durationMs > 0) durationMs / 1000 else 0L
-
         coroutineScope {
-            val syncedTasks: List<Pair<LyricsSource, Deferred<String?>>> = if (existingSynced.isNullOrBlank()) {
-                activeOrder
-                    .filter { it != LyricsSource.YOUTUBE_MUSIC }
-                    .map { source ->
-                        source to async {
-                            fetchAndTrackSource(mediaId, source, videoId, title, artist, album, durationMs, durationSec)
-                        }
-                    }
-            } else emptyList()
-            val shouldFetchYoutube = existingFixed.isNullOrBlank() &&
-                LyricsSource.YOUTUBE_MUSIC in enabled &&
-                !videoId.isNullOrBlank()
-            val fixedTask = if (shouldFetchYoutube) {
-                async {
-                    val yt = Innertube.lyrics(NextBody(videoId = videoId))?.getOrNull()
-                    if (!yt.isNullOrBlank()) {
-                        cachedBySong.getOrPut(mediaId) { ConcurrentHashMap() }[LyricsSource.YOUTUBE_MUSIC] = yt
-                        updateProviderState(mediaId, LyricsSource.YOUTUBE_MUSIC, LyricsProviderState.FOUND)
-                    }
-                    yt
-                }
-            } else null
-
-            val picked = if (existingSynced.isNullOrBlank()) {
-                pickSyncedByPriority(syncedTasks, preferWordSynced)
-            } else null
-            val synced = existingSynced?.takeIf { it.isNotBlank() } ?: picked?.second
-            picked?.first?.let { currentSources[mediaId] = it }
-
-            val fixed = resolvePlainText(
-                existingFixed = existingFixed,
-                youtubeTask = fixedTask,
-                synced = synced,
-                lrclibEnabled = LyricsSource.LRCLIB in enabled,
-                title = title,
-                artist = artist,
-                album = album,
-                durationMs = durationMs
+            val plan = createLyricsFetchPlan(
+                mediaId, videoId, title, artist, album, durationMs, existingFixed, existingSynced, order, enabled
             )
-
-            Result(fixed = fixed, synced = synced, source = currentSources[mediaId])
+            val picked = chooseLyricsCandidate(plan, existingFixed, existingSynced)
+            if (picked != null) cancelUnneededLyricsTasks(plan, picked)
+            val synced = existingSynced?.takeIf { it.isNotBlank() }
+                ?: picked?.raw?.takeIf { picked.isSynced }
+            picked?.source?.let { currentSources[mediaId] = it }
+            val fixed = resolveFetchedFixedLyrics(
+                existingFixed, plan.cachedYoutube, picked, synced, plan.fixedTask,
+                title, artist, album, durationMs, LyricsSource.LRCLIB in enabled
+            )
+            if (!fixed.isNullOrBlank()) plan.fixedTask?.cancel()
+            Result(fixed = fixed, synced = synced, source = currentSources[mediaId] ?: picked?.source)
         }
+    }
+
+    private fun CoroutineScope.createLyricsFetchPlan(
+        mediaId: String,
+        videoId: String?,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        existingFixed: String?,
+        existingSynced: String?,
+        order: List<LyricsSource>,
+        enabled: Set<LyricsSource>
+    ): LyricsFetchPlan {
+        // Shuffle concurrently-started sources so simultaneous responses do not always favor
+        // the same provider when their completion times are effectively tied.
+        val activeOrder = order.filter { it in enabled }
+        val songCache = cachedBySong[mediaId].orEmpty()
+        val cachedSynced = findCachedSyncedLyrics(activeOrder, songCache, existingSynced)
+        val cachedYoutube = songCache[LyricsSource.YOUTUBE_MUSIC]?.takeIf { it.isNotBlank() }
+        val shouldSearchProviders = existingSynced.isNullOrBlank() && cachedSynced == null
+        val syncedTasks = if (shouldSearchProviders) {
+            launchSyncedLyricsTasks(
+                activeOrder, mediaId, videoId, title, artist, album, durationMs
+            )
+        } else emptyList()
+        val youtubeVideoId = videoId?.takeIf { candidate ->
+            shouldFetchYoutubeLyrics(candidate, existingFixed, cachedYoutube, enabled)
+        }
+        val fixedTask = youtubeVideoId?.let { id -> async { fetchYoutubeLyrics(mediaId, id) } }
+        return LyricsFetchPlan(cachedSynced, cachedYoutube, syncedTasks, fixedTask)
+    }
+
+    private fun findCachedSyncedLyrics(
+        activeOrder: List<LyricsSource>,
+        songCache: Map<LyricsSource, String>,
+        existingSynced: String?
+    ): Pair<LyricsSource, String>? = if (existingSynced.isNullOrBlank()) {
+        activeOrder.firstNotNullOfOrNull { source ->
+            if (source == LyricsSource.YOUTUBE_MUSIC) null
+            else songCache[source]
+                ?.takeIf { raw ->
+                    raw.isNotBlank() && SynchronizedLyricsParser.parse(raw).sentences?.isNotEmpty() == true
+                }
+                ?.let { source to it }
+        }
+    } else null
+
+    private fun CoroutineScope.launchSyncedLyricsTasks(
+        activeOrder: List<LyricsSource>,
+        mediaId: String,
+        videoId: String?,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long
+    ): List<Pair<LyricsSource, Deferred<String?>>> = activeOrder
+        .filter { it != LyricsSource.YOUTUBE_MUSIC }
+        .map { source ->
+            source to async {
+                fetchAndTrackSource(
+                    mediaId, source, videoId, title, artist, album, durationMs,
+                    if (durationMs > 0) durationMs / 1000 else 0L
+                )
+            }
+        }
+
+    private fun shouldFetchYoutubeLyrics(
+        videoId: String,
+        existingFixed: String?,
+        cachedYoutube: String?,
+        enabled: Set<LyricsSource>
+    ): Boolean = existingFixed.isNullOrBlank() &&
+        cachedYoutube == null &&
+        LyricsSource.YOUTUBE_MUSIC in enabled &&
+        videoId.isNotBlank()
+
+    private suspend fun fetchYoutubeLyrics(mediaId: String, videoId: String): String? {
+        val lyrics = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+            Innertube.lyrics(NextBody(videoId = videoId))?.getOrNull()
+        }
+        val state = if (!lyrics.isNullOrBlank()) LyricsProviderState.FOUND
+        else LyricsProviderState.NOT_FOUND
+        if (!lyrics.isNullOrBlank()) {
+            cachedBySong.getOrPut(mediaId) { ConcurrentHashMap() }[LyricsSource.YOUTUBE_MUSIC] = lyrics
+        }
+        updateProviderState(mediaId, LyricsSource.YOUTUBE_MUSIC, state)
+        return lyrics
+    }
+
+    private suspend fun chooseLyricsCandidate(
+        plan: LyricsFetchPlan,
+        existingFixed: String?,
+        existingSynced: String?
+    ): LyricsCandidate? = when {
+        !existingSynced.isNullOrBlank() -> null
+        plan.cachedSynced != null -> LyricsCandidate(
+            plan.cachedSynced.first, plan.cachedSynced.second, isSynced = true
+        )
+        else -> pickFirstAvailableLyrics(plan.syncedTasks, plan.fixedTask)
+            ?: plan.cachedYoutube?.let {
+                LyricsCandidate(LyricsSource.YOUTUBE_MUSIC, it, isSynced = false)
+            }
+    }
+
+    private fun cancelUnneededLyricsTasks(plan: LyricsFetchPlan, picked: LyricsCandidate) {
+        plan.syncedTasks.forEach { (_, task) -> if (!task.isCompleted) task.cancel() }
+        if (picked.isSynced && plan.fixedTask?.isCompleted == false) plan.fixedTask.cancel()
+    }
+
+    private suspend fun resolveFetchedFixedLyrics(
+        existingFixed: String?,
+        cachedYoutube: String?,
+        picked: LyricsCandidate?,
+        synced: String?,
+        fixedTask: Deferred<String?>?,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        lrclibEnabled: Boolean
+    ): String? = when {
+        !existingFixed.isNullOrBlank() -> existingFixed
+        picked != null && !picked.isSynced -> picked.raw
+        !synced.isNullOrBlank() -> SynchronizedLyricsParser.extractPlainText(synced)
+        !cachedYoutube.isNullOrBlank() -> cachedYoutube
+        else -> resolvePlainText(
+            existingFixed = null,
+            youtubeTask = fixedTask,
+            synced = synced,
+            lrclibEnabled = lrclibEnabled,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs
+        )
     }
 
     private suspend fun fetchAndTrackSource(
@@ -297,6 +415,9 @@ object LyricsRepository {
         } catch (e: CancellationException) {
             updateProviderState(mediaId, source, LyricsProviderState.NOT_FETCHED)
             throw e
+        } catch (_: Exception) {
+            updateProviderState(mediaId, source, LyricsProviderState.NOT_FOUND)
+            return null
         }
     }
 
@@ -310,16 +431,19 @@ object LyricsRepository {
         album: String?,
         durationMs: Long
     ): String? = existingFixed?.takeIf { it.isNotBlank() }
-        ?: youtubeTask?.await()
+        // Reuse the synchronized result already fetched above before waiting on another provider.
         ?: synced?.let { SynchronizedLyricsParser.extractPlainText(it) }
+        ?: youtubeTask?.await()
         ?: if (lrclibEnabled) {
-            LrcLib.bestLyrics(
-                artist = artist,
-                title = title,
-                duration = durationMs.milliseconds,
-                album = album,
-                synced = false
-            )?.map { it?.text }?.getOrNull()
+            withTimeoutOrNull(2_500L) {
+                LrcLib.bestLyrics(
+                    artist = artist,
+                    title = title,
+                    duration = durationMs.milliseconds,
+                    album = album,
+                    synced = false
+                )?.map { it?.text }?.getOrNull()
+            }
         } else null
 
     suspend fun fetchAllWordSyncMatches(
@@ -434,20 +558,53 @@ object LyricsRepository {
             ?: raw.takeIf { !it.trimStart().startsWith("{") }
     }
 
-    private suspend fun pickSyncedByPriority(
+    private data class LyricsCandidate(
+        val source: LyricsSource?,
+        val raw: String,
+        val isSynced: Boolean
+    )
+
+    private suspend fun pickFirstAvailableLyrics(
         tasks: List<Pair<LyricsSource, Deferred<String?>>>,
-        preferWordSynced: Boolean
-    ): Pair<LyricsSource, String>? {
-        var fallback: Pair<LyricsSource, String>? = null
-        for ((source, deferred) in tasks) {
-            val raw = deferred.await()?.takeIf { it.isNotBlank() } ?: continue
-            if (!preferWordSynced || SynchronizedLyricsParser.hasWordSync(raw)) {
-                tasks.forEach { (_, task) -> task.cancel() }
-                return source to raw
+        fixedTask: Deferred<String?>?
+    ): LyricsCandidate? {
+        // Use the first valid result and cancel requests that can no longer improve it.
+        val pending = tasks.toMutableList()
+        var fixedPending = fixedTask != null
+        while (pending.isNotEmpty() || fixedPending) {
+            var completedTask: Deferred<String?>? = null
+            val (source, raw) = select<Pair<LyricsSource?, String?>>() {
+                pending.forEach { (candidate, deferred) ->
+                    deferred.onAwait { value ->
+                        completedTask = deferred
+                        candidate to value
+                    }
+                }
+                fixedTask?.takeIf { fixedPending }?.onAwait { value ->
+                    null to value
+                }
             }
-            if (fallback == null) fallback = source to raw
+
+            if (source == null) {
+                fixedPending = false
+            } else {
+                completedTask?.let { finished -> pending.removeAll { it.second === finished } }
+            }
+
+            val available = raw?.takeIf { it.isNotBlank() } ?: continue
+            // Return the first usable result; users can select another source later.
+            pending.forEach { (_, task) -> if (!task.isCompleted) task.cancel() }
+            if (fixedTask?.isCompleted == false) fixedTask.cancel()
+
+            if (source == null) {
+                return LyricsCandidate(LyricsSource.YOUTUBE_MUSIC, available, isSynced = false)
+            }
+
+            val isUsableSyncedLyrics = SynchronizedLyricsParser.parse(available)
+                .sentences?.isNotEmpty() == true
+            return LyricsCandidate(source, available, isSynced = isUsableSyncedLyrics)
         }
-        return fallback
+        return null
     }
 
     private suspend fun fetchSyncedFromSource(

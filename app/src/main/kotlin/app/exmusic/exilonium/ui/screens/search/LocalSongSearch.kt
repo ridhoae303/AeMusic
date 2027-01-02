@@ -71,7 +71,7 @@ fun LocalSongSearch(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End).asPaddingValues(),
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal).asPaddingValues(),
             modifier = Modifier.fillMaxSize()
         ) {
             items(
@@ -105,7 +105,7 @@ fun LocalSongSearch(
                         .animateItem(),
                     song = song,
                     thumbnailSize = Dimensions.thumbnails.song,
-                    // TODO: refactor out a simple 'song list' in order to fix this kind of repetition
+                    // TODO: Extract a reusable song-list component to remove this repeated item setup.
                     isPlaying = playing && currentMediaId == song.id
                 )
             }

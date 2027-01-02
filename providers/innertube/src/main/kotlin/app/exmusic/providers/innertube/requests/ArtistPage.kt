@@ -37,18 +37,22 @@ suspend fun Innertube.artistPage(body: BrowseBody) = runCatchingCancellable {
     fun BrowseResponse.findSection(vararg titles: String) = contents
         ?.singleColumnBrowseResultsRenderer
         ?.tabs
-        ?.get(0)
+        ?.firstOrNull()
         ?.tabRenderer
         ?.content
         ?.sectionListRenderer
         ?.let { renderer -> titles.firstNotNullOfOrNull { renderer.findSectionByTitle(it) } }
 
-    suspend fun findSectionByTitle(vararg titles: String) =
-        response.findSection(*titles) ?: responseNoLang.await().findSection(*titles)
+    val primarySongs = response.findSection("Songs", "Lagu")
+    val primaryAlbums = response.findSection("Albums", "Album")
+    val primarySingles = response.findSection("Singles & EPs", "Singles", "Singel & EP", "Singel", "Single & EP", "Single")
+    val hasPrimarySections = primarySongs != null || primaryAlbums != null || primarySingles != null
 
-    val songsSection = findSectionByTitle("Songs")?.musicShelfRenderer
-    val albumsSection = findSectionByTitle("Albums")?.musicCarouselShelfRenderer
-    val singlesSection = findSectionByTitle("Singles & EPs", "Singles")
+    val songsSection = (primarySongs ?: if (hasPrimarySections) null else responseNoLang.await().findSection("Songs"))
+        ?.musicShelfRenderer
+    val albumsSection = (primaryAlbums ?: if (hasPrimarySections) null else responseNoLang.await().findSection("Albums"))
+        ?.musicCarouselShelfRenderer
+    val singlesSection = (primarySingles ?: if (hasPrimarySections) null else responseNoLang.await().findSection("Singles & EPs", "Singles"))
         ?.musicCarouselShelfRenderer
 
     Innertube.ArtistPage(

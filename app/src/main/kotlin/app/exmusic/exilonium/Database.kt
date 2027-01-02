@@ -51,6 +51,12 @@ import app.exmusic.exilonium.models.Album
 import app.exmusic.exilonium.models.Artist
 import app.exmusic.exilonium.models.Event
 import app.exmusic.exilonium.models.EventWithSong
+import app.exmusic.exilonium.models.WrapperAlbumStat
+import app.exmusic.exilonium.models.WrapperActivityStat
+import app.exmusic.exilonium.models.WrapperCreatorStat
+import app.exmusic.exilonium.models.WrapperMediaStat
+import app.exmusic.exilonium.models.WrapperSummary
+import app.exmusic.exilonium.models.WrapperPlayback
 import app.exmusic.exilonium.models.Format
 import app.exmusic.exilonium.models.Info
 import app.exmusic.exilonium.models.Lyrics
@@ -74,6 +80,89 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private fun installWrapperDatabaseGuards(db: SupportSQLiteDatabase) {
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_reject_local_media`
+        BEFORE INSERT ON `WrapperPlayback`
+        WHEN NEW.`mediaId` LIKE 'local:%'
+        BEGIN
+            SELECT RAISE(ABORT, 'Wrapper does not store local MediaStore playback');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_media_type`
+        BEFORE INSERT ON `WrapperPlayback`
+        WHEN NEW.`mediaType` NOT IN ('SONG', 'VIDEO')
+        BEGIN
+            SELECT RAISE(ABORT, 'Unsupported Wrapper media type');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_reject_local_media_update`
+        BEFORE UPDATE OF `mediaId` ON `WrapperPlayback`
+        WHEN NEW.`mediaId` LIKE 'local:%'
+        BEGIN
+            SELECT RAISE(ABORT, 'Wrapper does not store local MediaStore playback');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_media_type_update`
+        BEFORE UPDATE OF `mediaType` ON `WrapperPlayback`
+        WHEN NEW.`mediaType` NOT IN ('SONG', 'VIDEO')
+        BEGIN
+            SELECT RAISE(ABORT, 'Unsupported Wrapper media type');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_playback_values`
+        BEFORE INSERT ON `WrapperPlayback`
+        WHEN NEW.`timestamp` <= 0 OR NEW.`playTime` < 5000 OR length(trim(NEW.`mediaId`)) = 0
+        BEGIN
+            SELECT RAISE(ABORT, 'Invalid Wrapper playback event');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_playback_values_update`
+        BEFORE UPDATE OF `timestamp`, `playTime`, `mediaId` ON `WrapperPlayback`
+        WHEN NEW.`timestamp` <= 0 OR NEW.`playTime` < 5000 OR length(trim(NEW.`mediaId`)) = 0
+        BEGIN
+            SELECT RAISE(ABORT, 'Invalid Wrapper playback event');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_require_profile`
+        BEFORE INSERT ON `WrapperPlayback`
+        WHEN length(NEW.`profileKey`) != 64 OR NEW.`profileKey` GLOB '*[^0-9a-f]*'
+        BEGIN
+            SELECT RAISE(ABORT, 'Wrapper playback requires an authenticated profile');
+        END
+        """.trimIndent()
+    )
+    db.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS `wrapperplayback_require_profile_update`
+        BEFORE UPDATE OF `profileKey` ON `WrapperPlayback`
+        WHEN length(NEW.`profileKey`) != 64 OR NEW.`profileKey` GLOB '*[^0-9a-f]*'
+        BEGIN
+            SELECT RAISE(ABORT, 'Wrapper playback requires an authenticated profile');
+        END
+        """.trimIndent()
+    )
+}
+
 object DatabaseDependency {
     private var _instance by mutableStateOf(buildDatabase())
     private val mutex = Mutex()
@@ -90,8 +179,23 @@ object DatabaseDependency {
             From10To11Migration(),
             From14To15Migration(),
             From22To23Migration(),
-            From23To24Migration()
+            From23To24Migration(),
+            DatabaseInitializer.From33To34Migration(),
+            DatabaseInitializer.From34To35Migration()
         )
+        // Room migrations install these triggers for upgrades; fresh installs also need the same
+        // storage-level guards because they create the version-35 schema directly.
+        .addCallback(object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                super.onCreate(db)
+                installWrapperDatabaseGuards(db)
+            }
+
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                super.onOpen(db)
+                installWrapperDatabaseGuards(db)
+            }
+        })
         .build()
 
     // Unfortunately, this HAS to block with the current architecture
@@ -296,10 +400,14 @@ interface DatabaseAccessor {
     @Query("UPDATE Song SET thumbnailUrl = :thumbnailUrl WHERE id = :songId")
     fun updateThumbnailUrl(songId: String, thumbnailUrl: String?): Int
 
+    @Query("UPDATE Song SET title = :title, artistsText = :artist WHERE id = :songId")
+    fun updateLocalSongMetadata(songId: String, title: String, artist: String): Int
+
     @Query(
         """
         UPDATE Song SET thumbnailUrl = :thumbnailUrl
-        WHERE id = :songId AND (thumbnailUrl IS NULL OR thumbnailUrl != :thumbnailUrl)
+        WHERE id = :songId
+          AND (thumbnailUrl IS NULL OR (thumbnailUrl != :thumbnailUrl AND thumbnailUrl NOT LIKE 'file://%/embedded-covers/%'))
         """
     )
     fun updateThumbnailUrlIfChanged(songId: String, thumbnailUrl: String?): Int
@@ -530,9 +638,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.totalPlayTimeMs ASC
         """
     )
@@ -541,9 +649,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.totalPlayTimeMs DESC
         """
     )
@@ -552,9 +660,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.ROWID ASC
         """
     )
@@ -563,9 +671,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.ROWID DESC
         """
     )
@@ -574,9 +682,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.title COLLATE NOCASE ASC
         """
     )
@@ -585,9 +693,9 @@ interface DatabaseAccessor {
     @Transaction
     @Query(
         """
-        SELECT Song.*, contentLength FROM Song
-        JOIN Format ON id = songId
-        WHERE contentLength IS NOT NULL
+        SELECT Song.*, Format.contentLength AS contentLength FROM Song
+        LEFT JOIN Format ON Song.id = Format.songId
+        WHERE Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
         ORDER BY Song.title COLLATE NOCASE DESC
         """
     )
@@ -720,21 +828,222 @@ interface DatabaseAccessor {
     )
     fun topArtists(limit: Int = 6): Flow<List<Artist>>
 
+    /** Wrapper has a dedicated history table. It contains remote media only, never local MediaStore songs. */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertWrapperPlayback(event: WrapperPlayback): Long
+
+    /** Second-level validation before the SQLite trigger applies its local-media guard. */
+    fun recordWrapperPlayback(
+        mediaId: String,
+        mediaType: String,
+        timestamp: Long,
+        playTime: Long,
+        profileKey: String
+    ): Long {
+        if (mediaId.isBlank() || mediaId.startsWith(LOCAL_KEY_PREFIX)) return -1L
+        if (mediaType != "SONG" && mediaType != "VIDEO") return -1L
+        if (timestamp <= 0L || playTime < 5_000L) return -1L
+        if (profileKey.length != 64 || profileKey.any { it !in '0'..'9' && it !in 'a'..'f' }) return -1L
+        return insertWrapperPlayback(
+            WrapperPlayback(
+                mediaId = mediaId,
+                mediaType = mediaType,
+                timestamp = timestamp,
+                playTime = playTime,
+                profileKey = profileKey
+            )
+        )
+    }
+
+    /** Summary values are aggregated in SQLite so an all-time Wrapper does not need to load every event. */
+    @Query(
+        """
+        SELECT
+            COUNT(*) AS totalPlays,
+            COALESCE(SUM(playTime), 0) AS totalPlayTimeMs,
+            COUNT(DISTINCT date(timestamp / 1000, 'unixepoch', 'localtime')) AS activeDays
+        FROM WrapperPlayback
+        WHERE timestamp >= :startMs AND timestamp < :endMs
+          AND profileKey = :profileKey
+          AND mediaType IN ('SONG', 'VIDEO')
+          AND (:mediaType IS NULL OR mediaType = :mediaType)
+        """
+    )
+    fun wrapperSummary(startMs: Long, endMs: Long, profileKey: String, mediaType: String? = null): WrapperSummary
+
+    @Query(
+        """
+        SELECT
+            Song.id AS id,
+            Song.title AS title,
+            Song.artistsText AS creator,
+            Song.thumbnailUrl AS thumbnailUrl,
+            COUNT(WrapperPlayback.id) AS playCount,
+            COALESCE(SUM(WrapperPlayback.playTime), 0) AS playTimeMs
+        FROM WrapperPlayback
+        JOIN Song ON Song.id = WrapperPlayback.mediaId
+        WHERE WrapperPlayback.timestamp >= :startMs AND WrapperPlayback.timestamp < :endMs
+          AND WrapperPlayback.profileKey = :profileKey
+          AND WrapperPlayback.mediaType = :mediaType
+          AND Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
+        GROUP BY Song.id
+        ORDER BY playCount DESC, playTimeMs DESC, Song.title COLLATE NOCASE ASC
+        LIMIT :limit
+        """
+    )
+    fun wrapperTopMedia(
+        startMs: Long,
+        endMs: Long,
+        profileKey: String,
+        mediaType: String,
+        limit: Int = 5
+    ): List<WrapperMediaStat>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(Artist.name, TRIM(Song.artistsText)) AS name,
+            COUNT(DISTINCT WrapperPlayback.id) AS playCount,
+            COALESCE(SUM(WrapperPlayback.playTime), 0) AS playTimeMs
+        FROM WrapperPlayback
+        JOIN Song ON Song.id = WrapperPlayback.mediaId
+        LEFT JOIN SongArtistMap ON SongArtistMap.songId = Song.id
+        LEFT JOIN Artist ON Artist.id = SongArtistMap.artistId
+        WHERE WrapperPlayback.timestamp >= :startMs AND WrapperPlayback.timestamp < :endMs
+          AND WrapperPlayback.profileKey = :profileKey
+          AND WrapperPlayback.mediaType = :mediaType
+          AND Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
+          AND (Artist.name IS NOT NULL OR (Song.artistsText IS NOT NULL AND TRIM(Song.artistsText) != ''))
+        GROUP BY COALESCE(Artist.id, TRIM(Song.artistsText))
+        ORDER BY playCount DESC, playTimeMs DESC, name COLLATE NOCASE ASC
+        LIMIT :limit
+        """
+    )
+    fun wrapperTopCreators(
+        startMs: Long,
+        endMs: Long,
+        profileKey: String,
+        mediaType: String,
+        limit: Int = 5
+    ): List<WrapperCreatorStat>
+
+    @Query(
+        """
+        SELECT
+            Album.id AS id,
+            COALESCE(Album.title, 'Unknown album') AS title,
+            Album.thumbnailUrl AS thumbnailUrl,
+            Album.authorsText AS creator,
+            COUNT(WrapperPlayback.id) AS playCount,
+            COALESCE(SUM(WrapperPlayback.playTime), 0) AS playTimeMs
+        FROM WrapperPlayback
+        JOIN Song ON Song.id = WrapperPlayback.mediaId
+        JOIN SongAlbumMap ON SongAlbumMap.songId = Song.id
+        JOIN Album ON Album.id = SongAlbumMap.albumId
+        WHERE WrapperPlayback.timestamp >= :startMs AND WrapperPlayback.timestamp < :endMs
+          AND WrapperPlayback.profileKey = :profileKey
+          AND WrapperPlayback.mediaType = 'SONG'
+          AND Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
+        GROUP BY Album.id
+        ORDER BY playCount DESC, playTimeMs DESC, title COLLATE NOCASE ASC
+        LIMIT :limit
+        """
+    )
+    fun wrapperTopAlbums(startMs: Long, endMs: Long, profileKey: String, limit: Int = 5): List<WrapperAlbumStat>
+
+    @Query(
+        """
+        SELECT
+            strftime('%Y-%m', timestamp / 1000, 'unixepoch', 'localtime') AS period,
+            COUNT(*) AS playCount,
+            COALESCE(SUM(playTime), 0) AS playTimeMs
+        FROM WrapperPlayback
+        WHERE timestamp >= :startMs AND timestamp < :endMs
+          AND profileKey = :profileKey
+          AND mediaType IN ('SONG', 'VIDEO')
+          AND (:mediaType IS NULL OR mediaType = :mediaType)
+        GROUP BY period
+        ORDER BY playCount DESC, playTimeMs DESC, period DESC
+        LIMIT 1
+        """
+    )
+    fun wrapperMostActiveMonth(
+        startMs: Long,
+        endMs: Long,
+        profileKey: String,
+        mediaType: String? = null
+    ): WrapperActivityStat?
+
+    @Query(
+        """
+        SELECT
+            Song.id AS id,
+            Song.title AS title,
+            Song.artistsText AS creator,
+            Song.thumbnailUrl AS thumbnailUrl,
+            COUNT(WrapperPlayback.id) AS playCount,
+            COALESCE(SUM(WrapperPlayback.playTime), 0) AS playTimeMs
+        FROM WrapperPlayback
+        JOIN Song ON Song.id = WrapperPlayback.mediaId
+        WHERE WrapperPlayback.timestamp >= :startMs AND WrapperPlayback.timestamp < :endMs
+          AND WrapperPlayback.profileKey = :profileKey
+          AND WrapperPlayback.mediaType IN ('SONG', 'VIDEO')
+          AND (:mediaType IS NULL OR WrapperPlayback.mediaType = :mediaType)
+          AND Song.id NOT LIKE '$LOCAL_KEY_PREFIX%'
+        GROUP BY Song.id
+        ORDER BY MIN(WrapperPlayback.timestamp) ASC, Song.title COLLATE NOCASE ASC
+        LIMIT 1
+        """
+    )
+    fun wrapperFirstPlayedMedia(
+        startMs: Long,
+        endMs: Long,
+        profileKey: String,
+        mediaType: String? = null
+    ): WrapperMediaStat?
+
     @Transaction
     @Query("SELECT * FROM Event ORDER BY timestamp DESC")
     fun events(): Flow<List<EventWithSong>>
+
+    @Query(
+        """
+        SELECT * FROM WrapperPlayback
+        WHERE mediaId IN (:mediaIds) AND mediaType IN ('SONG', 'VIDEO')
+        ORDER BY timestamp DESC
+        """
+    )
+    fun wrapperPlaybackFor(mediaIds: List<String>): List<WrapperPlayback>
 
     @Query("SELECT COUNT (*) FROM Event")
     fun eventsCount(): Flow<Int>
 
     @Query("DELETE FROM Event")
-    fun clearEvents()
+    fun deleteAllEvents()
+
+    @Query("DELETE FROM WrapperPlayback")
+    fun deleteAllWrapperPlayback()
+
+    @Transaction
+    fun clearEvents() {
+        deleteAllEvents()
+        deleteAllWrapperPlayback()
+    }
 
     @Query("SELECT * FROM Event WHERE songId = :songId")
     fun eventsFor(songId: String): List<Event>
 
     @Query("DELETE FROM Event WHERE songId = :songId")
-    fun clearEventsFor(songId: String)
+    fun deleteEventsFor(songId: String)
+
+    @Query("DELETE FROM WrapperPlayback WHERE mediaId = :songId")
+    fun deleteWrapperPlaybackFor(songId: String)
+
+    @Transaction
+    fun clearEventsFor(songId: String) {
+        deleteEventsFor(songId)
+        deleteWrapperPlaybackFor(songId)
+    }
 
     /**
      * Songs YouTube recommended off the back of what is actually listened to: the last few plays,
@@ -881,7 +1190,10 @@ interface DatabaseAccessor {
             thumbnailUrl = mediaItem.mediaMetadata.artworkUri?.toString(),
             explicit = extras?.explicit == true
         ).let(block).also { song ->
-            if (insert(song) == -1L) return
+            // Keep relationship rows in sync even when the Song row already exists.
+            // INSERT IGNORE is idempotent, while returning here would permanently skip
+            // newly available artist/album metadata for an existing media item.
+            insert(song)
         }
 
         extras?.albumId?.let { albumId ->
@@ -967,10 +1279,11 @@ interface DatabaseAccessor {
         Event::class,
         Lyrics::class,
         PipedSession::class,
-        RelatedSongMap::class
+        RelatedSongMap::class,
+        WrapperPlayback::class
     ],
     views = [SortedSongPlaylistMap::class],
-    version = 32,
+    version = 35,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
@@ -999,12 +1312,89 @@ interface DatabaseAccessor {
         AutoMigration(from = 28, to = 29),
         AutoMigration(from = 29, to = 30),
         AutoMigration(from = 30, to = 31),
-        AutoMigration(from = 31, to = 32)
+        AutoMigration(from = 31, to = 32),
+        AutoMigration(from = 32, to = 33)
     ]
 )
 @TypeConverters(Converters::class)
 abstract class DatabaseInitializer protected constructor() : RoomDatabase() {
     abstract val database: DatabaseAccessor
+
+    /** Creates an empty remote-only Wrapper history; old playback cannot be assigned to an account safely. */
+    class From33To34Migration : Migration(33, 34) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `WrapperPlayback` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `mediaId` TEXT NOT NULL,
+                    `mediaType` TEXT NOT NULL,
+                    `timestamp` INTEGER NOT NULL,
+                    `playTime` INTEGER NOT NULL,
+                    FOREIGN KEY(`mediaId`) REFERENCES `Song`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_WrapperPlayback_timestamp` ON `WrapperPlayback` (`timestamp`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_WrapperPlayback_mediaType_timestamp` ON `WrapperPlayback` (`mediaType`, `timestamp`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_WrapperPlayback_mediaId_timestamp` ON `WrapperPlayback` (`mediaId`, `timestamp`)")
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS `wrapperplayback_reject_local_media`
+                BEFORE INSERT ON `WrapperPlayback`
+                WHEN NEW.`mediaId` LIKE 'local:%'
+                BEGIN
+                    SELECT RAISE(ABORT, 'Wrapper does not store local MediaStore playback');
+                END
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_media_type`
+                BEFORE INSERT ON `WrapperPlayback`
+                WHEN NEW.`mediaType` NOT IN ('SONG', 'VIDEO')
+                BEGIN
+                    SELECT RAISE(ABORT, 'Unsupported Wrapper media type');
+                END
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS `wrapperplayback_reject_local_media_update`
+                BEFORE UPDATE OF `mediaId` ON `WrapperPlayback`
+                WHEN NEW.`mediaId` LIKE 'local:%'
+                BEGIN
+                    SELECT RAISE(ABORT, 'Wrapper does not store local MediaStore playback');
+                END
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS `wrapperplayback_validate_media_type_update`
+                BEFORE UPDATE OF `mediaType` ON `WrapperPlayback`
+                WHEN NEW.`mediaType` NOT IN ('SONG', 'VIDEO')
+                BEGIN
+                    SELECT RAISE(ABORT, 'Unsupported Wrapper media type');
+                END
+                """.trimIndent()
+            )
+            // Legacy Event rows have no verified account owner. Do not attribute them to the
+            // first account that signs in; the account-scoped Wrapper starts collecting from now.
+        }
+    }
+
+    /** Adds verified-account scoping. Existing unowned rows retain an empty key and are never shown. */
+    class From34To35Migration : Migration(34, 35) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `WrapperPlayback` ADD COLUMN `profileKey` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_WrapperPlayback_profileKey_timestamp` ON `WrapperPlayback` (`profileKey`, `timestamp`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_WrapperPlayback_profileKey_mediaType_timestamp` ON `WrapperPlayback` (`profileKey`, `mediaType`, `timestamp`)")
+            // Replace v34's looser type guards before installing the strict account-scoped rules.
+            db.execSQL("DROP TRIGGER IF EXISTS `wrapperplayback_validate_media_type`")
+            db.execSQL("DROP TRIGGER IF EXISTS `wrapperplayback_validate_media_type_update`")
+            installWrapperDatabaseGuards(db)
+        }
+    }
 
     @DeleteTable.Entries(DeleteTable(tableName = "QueuedMediaItem"))
     class From3To4Migration : AutoMigrationSpec

@@ -8,7 +8,7 @@ import app.exmusic.exilonium.R
 import app.exmusic.exilonium.utils.LyricsSource
 
 object PlayerPreferences : GlobalPreferencesHolder() {
-    val isInvincibilityEnabledProperty = boolean(false)
+    val isInvincibilityEnabledProperty = boolean(true)
     var isInvincibilityEnabled by isInvincibilityEnabledProperty
     val trackLoopEnabledProperty = boolean(false)
     var trackLoopEnabled by trackLoopEnabledProperty
@@ -24,16 +24,76 @@ object PlayerPreferences : GlobalPreferencesHolder() {
     var bassBoost by bassBoostProperty
     val bassBoostLevelProperty = int(300)
     var bassBoostLevel by bassBoostLevelProperty
+    val bassReducerProperty = boolean(false)
+    var bassReducer by bassReducerProperty
+    val bassReducerLevelProperty = int(300)
+    var bassReducerLevel by bassReducerLevelProperty
+    val trebleBoostProperty = boolean(false)
+    var trebleBoost by trebleBoostProperty
+    val trebleBoostLevelProperty = int(300)
+    var trebleBoostLevel by trebleBoostLevelProperty
+    val preampGainProperty = float(0f)
+    var preampGain by preampGainProperty
     val reverbProperty = enum(Reverb.None)
     var reverb by reverbProperty
+    val inAppEqualizerEnabledProperty = boolean(false)
+    var inAppEqualizerEnabled by inAppEqualizerEnabledProperty
+    val equalizerBand60Property = float(0f)
+    var equalizerBand60 by equalizerBand60Property
+    val equalizerBand230Property = float(0f)
+    var equalizerBand230 by equalizerBand230Property
+    val equalizerBand910Property = float(0f)
+    var equalizerBand910 by equalizerBand910Property
+    val equalizerBand3600Property = float(0f)
+    var equalizerBand3600 by equalizerBand3600Property
+    val equalizerBand14000Property = float(0f)
+    var equalizerBand14000 by equalizerBand14000Property
+    val equalizerBand31Property = float(0f)
+    var equalizerBand31 by equalizerBand31Property
+    val equalizerBand62Property = float(0f)
+    var equalizerBand62 by equalizerBand62Property
+    val equalizerBand125Property = float(0f)
+    var equalizerBand125 by equalizerBand125Property
+    val equalizerBand250Property = float(0f)
+    var equalizerBand250 by equalizerBand250Property
+    val equalizerBand500Property = float(0f)
+    var equalizerBand500 by equalizerBand500Property
+    val equalizerBand1000Property = float(0f)
+    var equalizerBand1000 by equalizerBand1000Property
+    val equalizerBand2000Property = float(0f)
+    var equalizerBand2000 by equalizerBand2000Property
+    val equalizerBand4000Property = float(0f)
+    var equalizerBand4000 by equalizerBand4000Property
+    val equalizerBand8000Property = float(0f)
+    var equalizerBand8000 by equalizerBand8000Property
+    val equalizerBand16000Property = float(0f)
+    var equalizerBand16000 by equalizerBand16000Property
+    var equalizerPreset by string("Flat")
+    val virtualizerEnabledProperty = boolean(false)
+    var virtualizerEnabled by virtualizerEnabledProperty
+    val doubleAtmosEnabledProperty = boolean(false)
+    var doubleAtmosEnabled by doubleAtmosEnabledProperty
+    val monoAudioProperty = boolean(false)
+    var monoAudio by monoAudioProperty
+    val stereoBalanceProperty = float(0f)
+    var stereoBalance by stereoBalanceProperty
     val resumePlaybackWhenDeviceConnectedProperty = boolean(false)
     var resumePlaybackWhenDeviceConnected by resumePlaybackWhenDeviceConnectedProperty
     val speedProperty = float(1f)
     var speed by speedProperty
     val pitchProperty = float(1f)
     var pitch by pitchProperty
+    val lockDurationEnabledProperty = boolean(false)
+    var lockDurationEnabled by lockDurationEnabledProperty
+    val lockDurationStartMsProperty = long(0L)
+    var lockDurationStartMs by lockDurationStartMsProperty
+    val lockDurationEndMsProperty = long(0L)
+    var lockDurationEndMs by lockDurationEndMsProperty
+    val lockDurationMediaIdProperty = string("")
+    var lockDurationMediaId by lockDurationMediaIdProperty
     var minimumSilence by long(2_000_000L)
     var persistentQueue by boolean(true)
+    var resumePlaybackAfterServiceRestart by boolean(false)
     var stopWhenClosed by boolean(false)
     var stopOnMinimumVolume by boolean(true)
 
@@ -50,18 +110,22 @@ object PlayerPreferences : GlobalPreferencesHolder() {
     var showLike by boolean(false)
     var showRemaining by boolean(false)
     var lyricsKeepScreenAwake by boolean(false)
+    var lyricsTranslationEnabled by boolean(false)
     var lyricsShowSystemBars by boolean(true)
     var lyricsBlur by boolean(true)
     var lyricsSourceOrder by string(LyricsSource.defaultOrderString)
     var disabledLyricsSources by string("")
     var prioritizeWordSyncedLyrics by boolean(true)
 
-    var skipOnError by boolean(true)
+    var skipOnError by boolean(false)
+    var skipOnErrorDefaultMigrationDone by boolean(false)
     var handleAudioFocus by boolean(true)
 
     var pauseCache by boolean(false)
 
     var streamSource by enum(StreamSource.YouTubeMusicWithFallback)
+    var streamQuality by enum(StreamQuality.Auto)
+    var dontShowMaxAudioQualityWarning by boolean(false)
 
     val sponsorBlockEnabledProperty = boolean(false)
     var sponsorBlockEnabled by sponsorBlockEnabledProperty
@@ -98,6 +162,35 @@ object PlayerPreferences : GlobalPreferencesHolder() {
             useYouTubeDl = true,
             displayName = { stringResource(R.string.stream_source_yt_dlp) },
             description = { stringResource(R.string.stream_source_yt_dlp_description) }
+        )
+    }
+
+
+    /** Preferred audio bitrate when the source exposes more than one playable format. */
+    enum class StreamQuality(
+        val key: String,
+        val displayName: @Composable () -> String,
+        val description: @Composable () -> String
+    ) {
+        Auto(
+            key = "auto",
+            displayName = { stringResource(R.string.stream_quality_auto) },
+            description = { stringResource(R.string.stream_quality_auto_description) }
+        ),
+        High(
+            key = "high",
+            displayName = { stringResource(R.string.stream_quality_high) },
+            description = { stringResource(R.string.stream_quality_high_description) }
+        ),
+        Standard(
+            key = "standard",
+            displayName = { stringResource(R.string.stream_quality_standard) },
+            description = { stringResource(R.string.stream_quality_standard_description) }
+        ),
+        DataSaver(
+            key = "data_saver",
+            displayName = { stringResource(R.string.stream_quality_data_saver) },
+            description = { stringResource(R.string.stream_quality_data_saver_description) }
         )
     }
 

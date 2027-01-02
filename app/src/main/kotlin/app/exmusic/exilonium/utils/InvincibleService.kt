@@ -11,13 +11,9 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import app.exmusic.core.ui.utils.isAtLeastAndroid12
 
-// https://stackoverflow.com/q/53502244/16885569
-// I found four ways to make the system not kill the stopped foreground service: e.g. when
-// the player is paused:
-// 1 - Use the solution below - hacky;
-// 2 - Do not call stopForeground but provide a button to dismiss the notification - bad UX;
-// 3 - Lower the targetSdk (e.g. to 23) - security concerns;
-// 4 - Host the service in a separate process - overkill and pathetic.
+// Keep a paused foreground service alive without leaving a persistent notification action.
+// Lowering targetSdk weakens platform compatibility, while a separate process adds needless
+// complexity for this service. See https://stackoverflow.com/q/53502244/16885569.
 abstract class InvincibleService : Service() {
     protected val handler = Handler(Looper.getMainLooper())
 

@@ -109,20 +109,13 @@ class CipherWebView private constructor(
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                val msg = m.message()
-                val src = "${m.sourceId()}:${m.lineNumber()}"
-
-                when (m.messageLevel()) {
-                    ConsoleMessage.MessageLevel.ERROR -> {
-                        if (!msg.contains("is not defined")) {
-                            Timber.tag(TAG).e("JS ERROR: $msg at $src")
-                        }
-                    }
-                    ConsoleMessage.MessageLevel.WARNING -> {
-                        Timber.tag(TAG).w("JS WARN: $msg at $src")
-                    }
-                    else -> {
-                        Timber.tag(TAG).v("JS LOG: $msg")
+                // Player scripts can include signatures, request parameters, and challenge data.
+                // Keep console diagnostics metadata-only; never persist raw page messages.
+                if (ZemerCipher.debugLogging) {
+                    when (m.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -> Timber.tag(TAG).w("Player JS reported an error (line ${m.lineNumber()})")
+                        ConsoleMessage.MessageLevel.WARNING -> Timber.tag(TAG).w("Player JS warning (line ${m.lineNumber()})")
+                        else -> Timber.tag(TAG).v("Player JS console message (line ${m.lineNumber()})")
                     }
                 }
                 return super.onConsoleMessage(m)
@@ -383,7 +376,11 @@ function discoverAndInit() {
 
     @JavascriptInterface
     fun logDebug(message: String) {
-        Timber.tag(TAG).d("JS: $message")
+        // JS discovery messages may contain transformed signatures or challenge material.
+        // Log only the message size in debug builds, never its contents.
+        if (ZemerCipher.debugLogging) {
+            Timber.tag(TAG).d("Player JS diagnostic received (${message.length} chars)")
+        }
     }
 
     @JavascriptInterface
@@ -391,7 +388,7 @@ function discoverAndInit() {
         Timber.tag(TAG).d("=== DISCOVERY COMPLETE ===")
         Timber.tag(TAG).d("Sig function: ${sigFuncName.ifEmpty { "NOT FOUND" }}")
         Timber.tag(TAG).d("N function: ${nFuncName.ifEmpty { "NOT FOUND" }}")
-        Timber.tag(TAG).d("Info: $info")
+        Timber.tag(TAG).d("Discovery metadata received (${info.length} chars)")
 
         sigFunctionAvailable = sigFuncName.isNotEmpty()
         if (nFuncName.isNotEmpty()) {
@@ -418,16 +415,15 @@ function discoverAndInit() {
     @JavascriptInterface
     fun onPlayerJsError(error: String) {
         Timber.tag(TAG).e("=== PLAYER.JS LOAD FAILED ===")
-        Timber.tag(TAG).e("Error: $error")
+        Timber.tag(TAG).e("Player JS load failed")
         takeInitContinuation()?.resumeSafely {
-            it.resumeWithException(CipherException("Player JS load failed: $error"))
+            it.resumeWithException(CipherException("Player JS load failed"))
         }
     }
 
     suspend fun deobfuscateSignature(obfuscatedSig: String): String {
         Timber.tag(TAG).d("========== DEOBFUSCATE SIGNATURE ==========")
-        Timber.tag(TAG).d("Input sig length: ${obfuscatedSig.length}")
-        Timber.tag(TAG).d("Input sig preview: ${obfuscatedSig.take(50)}...")
+        Timber.tag(TAG).d("Signature input length: ${obfuscatedSig.length}")
         Timber.tag(TAG).d("sigInfo: name=${sigInfo?.name}, constantArg=${sigInfo?.constantArg}")
 
         if (sigInfo == null) {
@@ -443,7 +439,7 @@ function discoverAndInit() {
                         val requestId = sigSlot.arm(cont)
                         val constArgJs = if (sigInfo.constantArg != null) "${sigInfo.constantArg}" else "null"
                         val jsCall = "deobfuscateSig('${sigInfo.name}', $constArgJs, '${escapeJsString(obfuscatedSig)}', $requestId)"
-                        Timber.tag(TAG).d("Evaluating JS: ${jsCall.take(100)}...")
+                        Timber.tag(TAG).d("Evaluating signature transform (requestId=$requestId)")
                         webView.evaluateJavascript(jsCall, null)
                     }
                 }
@@ -459,23 +455,22 @@ function discoverAndInit() {
     @JavascriptInterface
     fun onSigResult(requestId: Int, result: String) {
         Timber.tag(TAG).d("========== SIGNATURE RESULT ==========")
-        Timber.tag(TAG).d("Result length: ${result.length} (requestId=$requestId)")
-        Timber.tag(TAG).d("Result preview: ${result.take(50)}...")
+        Timber.tag(TAG).d("Signature transform completed (length=${result.length}, requestId=$requestId)")
         sigSlot.takeIfCurrent(requestId)?.resumeSafely { it.resume(result) }
     }
 
     @JavascriptInterface
     fun onSigError(requestId: Int, error: String) {
         Timber.tag(TAG).e("========== SIGNATURE ERROR ==========")
-        Timber.tag(TAG).e("Error: $error (requestId=$requestId)")
+        Timber.tag(TAG).e("Signature transform failed (requestId=$requestId)")
         sigSlot.takeIfCurrent(requestId)?.resumeSafely {
-            it.resumeWithException(CipherException("Sig deobfuscation failed: $error"))
+            it.resumeWithException(CipherException("Sig deobfuscation failed"))
         }
     }
 
     suspend fun transformN(nValue: String): String {
         Timber.tag(TAG).d("========== N-TRANSFORM ==========")
-        Timber.tag(TAG).d("Input n value: $nValue")
+        Timber.tag(TAG).d("N-transform input length: ${nValue.length}")
         Timber.tag(TAG).d("nFunctionAvailable: $nFunctionAvailable")
         Timber.tag(TAG).d("discoveredNFuncName: $discoveredNFuncName")
 
@@ -491,7 +486,7 @@ function discoverAndInit() {
                     suspendCancellableCoroutine { cont ->
                         val requestId = nSlot.arm(cont)
                         val jsCall = "transformN('${escapeJsString(nValue)}', $requestId)"
-                        Timber.tag(TAG).d("Evaluating JS: $jsCall")
+                        Timber.tag(TAG).d("Evaluating N-transform (requestId=$requestId)")
                         webView.evaluateJavascript(jsCall, null)
                     }
                 }
@@ -505,17 +500,16 @@ function discoverAndInit() {
     @JavascriptInterface
     fun onNResult(requestId: Int, result: String) {
         Timber.tag(TAG).d("========== N-TRANSFORM RESULT ==========")
-        Timber.tag(TAG).d("Result: $result (requestId=$requestId)")
-        Timber.tag(TAG).d("Result length: ${result.length}")
+        Timber.tag(TAG).d("N-transform completed (length=${result.length}, requestId=$requestId)")
         nSlot.takeIfCurrent(requestId)?.resumeSafely { it.resume(result) }
     }
 
     @JavascriptInterface
     fun onNError(requestId: Int, error: String) {
         Timber.tag(TAG).e("========== N-TRANSFORM ERROR ==========")
-        Timber.tag(TAG).e("Error: $error (requestId=$requestId)")
+        Timber.tag(TAG).e("N-transform failed (requestId=$requestId)")
         nSlot.takeIfCurrent(requestId)?.resumeSafely {
-            it.resumeWithException(CipherException("N-transform failed: $error"))
+            it.resumeWithException(CipherException("N-transform failed"))
         }
     }
 
@@ -550,7 +544,7 @@ function discoverAndInit() {
             webView.onPause()
             webView.removeAllViews()
             webView.destroy()
-        }.onFailure { Timber.tag(TAG).w("WebView teardown threw: $it") }
+        }.onFailure { Timber.tag(TAG).w("WebView teardown failed (${it.javaClass.simpleName})") }
     }
 
     private fun escapeJsString(s: String): String = buildString(s.length + 8) {

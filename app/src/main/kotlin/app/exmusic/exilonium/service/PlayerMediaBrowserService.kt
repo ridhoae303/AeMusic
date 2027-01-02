@@ -18,6 +18,7 @@ import app.exmusic.exilonium.R
 import app.exmusic.exilonium.models.Album
 import app.exmusic.exilonium.models.PlaylistPreview
 import app.exmusic.exilonium.models.Song
+import app.exmusic.exilonium.models.EventMediaType
 import app.exmusic.exilonium.models.SongWithContentLength
 import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.preferences.OrderPreferences
@@ -343,7 +344,13 @@ class PlayerMediaBrowserService : MediaBrowserService(), ServiceConnection {
                             ?.first()
 
                     else -> emptyList()
-                }?.map(Song::asMediaItem) ?: return@launch
+                }?.map { song ->
+                    if (data.getOrNull(0) == MediaId.OFFLINE.id) {
+                        song.asMediaItem(binder.offlineMediaType(song.id) ?: EventMediaType.SONG)
+                    } else {
+                        song.asMediaItem(EventMediaType.SONG)
+                    }
+                } ?: return@launch
 
                 withContext(Dispatchers.Main) {
                     binder.player.forcePlayAtIndex(

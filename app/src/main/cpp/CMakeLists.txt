@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.10)
 project(quickjs-android LANGUAGES C)
 
 set(QUICKJS_VERSION 2025-09-13)
-set(QUICKJS_URL https://bellard.org/quickjs/quickjs-2025-09-13-2.tar.xz) # why is there a difference between the version and the version
+set(QUICKJS_URL https://bellard.org/quickjs/quickjs-2025-09-13-2.tar.xz)
 
 set(QUICKJS_CACHE_DIR ${CMAKE_SOURCE_DIR}/.quickjs_cache)
 file(MAKE_DIRECTORY ${QUICKJS_CACHE_DIR})
@@ -57,5 +57,3 @@ add_custom_command(TARGET qjs POST_BUILD
         COMMENT "Stripping qjs binary for ${ANDROID_ABI}"
 )
 
-add_library(dummy SHARED dummy.c)
-add_dependencies(dummy qjs)

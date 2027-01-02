@@ -76,7 +76,7 @@ fun HomeArtistList(
             state = lazyGridState,
             columns = GridCells.Adaptive(Dimensions.thumbnails.song * 2 + Dimensions.items.verticalPadding * 2),
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues(),
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
@@ -119,7 +119,6 @@ fun HomeArtistList(
                     alternative = true,
                     modifier = Modifier
                         .clickable(onClick = { onArtistClick(artist) })
-                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
                 )
             }
         }

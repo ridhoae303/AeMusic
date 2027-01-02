@@ -50,6 +50,7 @@ fun LyricsSettings() = with(PlayerPreferences) {
                 isChecked = lyricsBlur,
                 onCheckedChange = { lyricsBlur = it }
             )
+
         }
 
         SettingsGroup(title = stringResource(R.string.lyrics_sources)) {

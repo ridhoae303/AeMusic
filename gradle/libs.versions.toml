@@ -8,10 +8,13 @@ agp = "9.5.3"
 
 room = "2.8.5"
 media3 = "1.11.2"
+newpipe_extractor = "v0.27.2"
 ktor = "3.6.3"
 detekt = "2.0.0-alpha.8"
 workmanager = "2.12.0"
 credentials = "1.6.0"
+huawei_account = "6.14.0.300"
+agcp = "1.9.6.301"
 coil = "3.7.0"
 
 [plugins]
@@ -25,12 +28,14 @@ kotlin_parcelize = { id = "org.jetbrains.kotlin.plugin.parcelize", version.ref =
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 chaquo = { id = "com.chaquo.python", version = "17.2.0" }
+agcp = { id = "com.huawei.agconnect.agcp", version.ref = "agcp" }
 
 [libraries]
+newpipe_extractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", version.ref = "newpipe_extractor" }
 core_ktx = { module = "androidx.core:core-ktx", version = "1.20.0" }
 
 kotlin_coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version = "1.11.0" }
-kotlin_datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version = "0.9.1-0.6.x-compat" }
+kotlin_datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version = "0.9.0-0.6.x-compat" }
 kotlin_immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version = "0.5.2" }
 
 compose_bom = { module = "androidx.compose:compose-bom", version = "2026.12.00" }
@@ -43,11 +48,12 @@ compose_material3 = { module = "androidx.compose.material3:material3" }
 
 compose_activity = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 compose_shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version = "1.5.0" }
-compose_reorderable = { module = "sh.calvin.reorderable:reorderable", version = "3.1.0" }
 compose_lottie = { module = "com.airbnb.android:lottie-compose", version = "6.7.1" }
+compose_reorderable = { module = "sh.calvin.reorderable:reorderable", version = "3.1.0" }
 
 coil_compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil_ktor = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
+coil_gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
 
 room = { module = "androidx.room:room-ktx", version.ref = "room" }
 room_compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
@@ -62,6 +68,9 @@ workmanager_ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "wo
 
 #noinspection LoginCredentials
 credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+credentials_play_services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+huawei_account = { module = "com.huawei.hms:hwid", version.ref = "huawei_account" }
+taglib = { module = "io.github.kyant0:taglib", version = "1.0.6" }
 
 ktor_http = { module = "io.ktor:ktor-http", version.ref = "ktor" }
 

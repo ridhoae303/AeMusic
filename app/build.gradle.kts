@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -12,10 +14,99 @@ plugins {
 
 val abis = listOf("arm64-v8a", "x86_64")
 val abiFlavorNames = mapOf("arm64-v8a" to "arm64", "x86_64" to "x64")
-val baseVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 35
+val baseVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 37
+val localAuthProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+        FileInputStream(file).use(::load)
+    }
+}
+val appPackageId = "${project.group}.exilonium"
+val spotifyClientId = providers.gradleProperty("spotifyClientId").orNull
+    ?: System.getenv("SPOTIFY_CLIENT_ID")
+    ?: localAuthProperties.getProperty("SPOTIFY_CLIENT_ID")
+    ?: ""
+val updatesRepoOwner = providers.gradleProperty("updatesRepoOwner").orNull
+    ?: System.getenv("UPDATES_REPO_OWNER")
+    ?: localAuthProperties.getProperty("UPDATES_REPO_OWNER")
+    ?: "exilonium"
+val updatesRepoName = providers.gradleProperty("updatesRepoName").orNull
+    ?: System.getenv("UPDATES_REPO_NAME")
+    ?: localAuthProperties.getProperty("UPDATES_REPO_NAME")
+    ?: "exmusic"
+val huaweiUnversionedDependencyVersions = mapOf(
+    "com.huawei.hmf:tasks" to "1.5.2.301",
+    "com.huawei.hms:network-grs" to "8.0.1.320",
+    "com.huawei.android.hms:security-base" to "2.0.0.302",
+    "com.huawei.agconnect:agconnect-core" to "1.9.6.300",
+    "com.huawei.android.hms:security-ssl" to "2.0.0.302",
+    "com.huawei.android.hms:security-encrypt" to "2.0.0.302"
+)
+
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        val coordinate = "${requested.group}:${requested.name}"
+        val fallbackVersion = huaweiUnversionedDependencyVersions[coordinate]
+        if (requested.version.isNullOrBlank() && fallbackVersion != null) {
+            useVersion(fallbackVersion)
+            because("Huawei HMS publishes this transitive dependency without a version in its POM.")
+        }
+    }
+}
+val huaweiConfigFiles = mapOf(
+    "main" to project.file("agconnect-services.json"),
+    "debug" to project.file("src/debug/agconnect-services.json"),
+    "release" to project.file("src/release/agconnect-services.json"),
+    "nightly" to project.file("src/nightly/agconnect-services.json")
+)
+fun findHuaweiAppId(value: Any?, expectedPackage: String): String? = when (value) {
+    is Map<*, *> -> {
+        val packageName = value["package_name"]?.toString()
+        val appId = value["app_id"]?.toString()?.takeIf(String::isNotBlank)
+        appId?.takeIf { packageName == expectedPackage }
+            ?: value.values.firstNotNullOfOrNull { findHuaweiAppId(it, expectedPackage) }
+    }
+    is Iterable<*> -> value.firstNotNullOfOrNull { findHuaweiAppId(it, expectedPackage) }
+    else -> null
+}
+
+fun readHuaweiAppId(file: File?, expectedPackage: String): String {
+    val configFile = file?.takeIf { it.isFile } ?: return ""
+    val config = runCatching { JsonSlurper().parse(configFile) }.getOrNull() ?: return ""
+    return findHuaweiAppId(config, expectedPackage).orEmpty()
+}
+fun normalizeHuaweiAppId(value: String): String = value.trim().removePrefix("appid=").trim()
+val huaweiMainAppIdProperty = providers.gradleProperty("HUAWEI_APP_ID").orNull
+    ?: providers.gradleProperty("huaweiAppId").orNull
+    ?: System.getenv("HUAWEI_APP_ID")
+    ?: localAuthProperties.getProperty("HUAWEI_APP_ID")
+    ?: ""
+val huaweiDebugAppIdProperty = providers.gradleProperty("HUAWEI_DEBUG_APP_ID").orNull
+    ?: System.getenv("HUAWEI_DEBUG_APP_ID")
+    ?: localAuthProperties.getProperty("HUAWEI_DEBUG_APP_ID")
+    ?: ""
+val huaweiNightlyAppIdProperty = providers.gradleProperty("HUAWEI_NIGHTLY_APP_ID").orNull
+    ?: System.getenv("HUAWEI_NIGHTLY_APP_ID")
+    ?: localAuthProperties.getProperty("HUAWEI_NIGHTLY_APP_ID")
+    ?: ""
+val huaweiMainAppId = normalizeHuaweiAppId(
+    readHuaweiAppId(huaweiConfigFiles["main"], appPackageId).ifBlank { huaweiMainAppIdProperty }
+)
+val huaweiDebugAppId = normalizeHuaweiAppId(
+    readHuaweiAppId(huaweiConfigFiles["debug"], "$appPackageId.debug").ifBlank { huaweiDebugAppIdProperty }
+)
+val huaweiReleaseAppId = normalizeHuaweiAppId(
+    readHuaweiAppId(huaweiConfigFiles["release"], appPackageId).ifBlank { huaweiMainAppId }
+)
+val huaweiNightlyAppId = normalizeHuaweiAppId(
+    readHuaweiAppId(huaweiConfigFiles["nightly"], "$appPackageId.nightly").ifBlank { huaweiNightlyAppIdProperty }
+)
+
+if (huaweiConfigFiles.values.any { it.isFile }) {
+    apply(plugin = "com.huawei.agconnect.agcp")
+}
 
 android {
-    val appId = "${project.group}.exilonium"
+    val appId = appPackageId
 
     namespace = appId
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -31,6 +122,15 @@ android {
 
         versionCode = baseVersionCode
         versionName = project.version.toString()
+        buildConfigField(
+            "String",
+            "SPOTIFY_CLIENT_ID",
+            "\"${spotifyClientId.replace("\"", "\\\"")}\""
+        )
+        buildConfigField("String", "HUAWEI_APP_ID", "\"${huaweiMainAppId.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "UPDATES_REPO_OWNER", "\"${updatesRepoOwner.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "UPDATES_REPO_NAME", "\"${updatesRepoName.replace("\"", "\\\"")}\"")
+        manifestPlaceholders["huaweiAppId"] = huaweiMainAppId.takeIf { it.isNotBlank() }?.let { "appid=$it" }.orEmpty()
 
         @Suppress("UnstableApiUsage")
         externalNativeBuild {
@@ -43,9 +143,10 @@ android {
     flavorDimensions += "abi"
 
     productFlavors {
-        abis.forEach { abi ->
+        abis.forEachIndexed { index, abi ->
             create(abiFlavorNames.getValue(abi)) {
                 dimension = "abi"
+                versionCode = baseVersionCode + index * 10_000_000
 
                 ndk {
                     //noinspection ChromeOsAbiSupport
@@ -56,6 +157,7 @@ android {
 
         create("universal") {
             dimension = "abi"
+            versionCode = baseVersionCode + abis.size * 10_000_000
 
             ndk {
                 //noinspection ChromeOsAbiSupport
@@ -72,7 +174,9 @@ android {
             storeFile = System.getenv("ANDROID_NIGHTLY_KEYSTORE")?.let { file(it) }
             storePassword = System.getenv("ANDROID_NIGHTLY_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("ANDROID_NIGHTLY_KEYSTORE_ALIAS")
-            keyPassword = System.getenv("ANDROID_NIGHTLY_KEYSTORE_PASSWORD")
+            keyPassword = System.getenv("ANDROID_NIGHTLY_KEY_PASSWORD")
+                ?.takeUnless { it.isBlank() }
+                ?: System.getenv("ANDROID_NIGHTLY_KEYSTORE_PASSWORD")
         }
 
         if (hasReleaseKeystore) {
@@ -84,11 +188,15 @@ android {
                     storePassword = properties.getProperty("storePassword")
                     keyAlias = properties.getProperty("keyAlias")
                     keyPassword = properties.getProperty("keyPassword")
+                        ?.takeUnless { it.isBlank() }
+                        ?: properties.getProperty("storePassword")
                 } else if (System.getenv("ANDROID_KEYSTORE") != null) {
                     storeFile = System.getenv("ANDROID_KEYSTORE")?.let { file(it) }
                     storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
                     keyAlias = System.getenv("ANDROID_KEYSTORE_ALIAS")
-                    keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                        ?.takeUnless { it.isBlank() }
+                        ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 }
             }
         }
@@ -99,10 +207,14 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-DEBUG"
             manifestPlaceholders["appName"] = "eXMusic Debug"
+            manifestPlaceholders["huaweiAppId"] = huaweiDebugAppId.takeIf { it.isNotBlank() }?.let { "appid=$it" }.orEmpty()
+            buildConfigField("String", "HUAWEI_APP_ID", "\"${huaweiDebugAppId.replace("\"", "\\\"")}\"")
         }
 
         release {
             versionNameSuffix = "-RELEASE"
+            manifestPlaceholders["huaweiAppId"] = huaweiReleaseAppId.takeIf { it.isNotBlank() }?.let { "appid=$it" }.orEmpty()
+            buildConfigField("String", "HUAWEI_APP_ID", "\"${huaweiReleaseAppId.replace("\"", "\\\"")}\"")
             isMinifyEnabled = true
             isShrinkResources = true
             manifestPlaceholders["appName"] = "eXMusic"
@@ -118,6 +230,8 @@ android {
         create("nightly") {
             initWith(getByName("release"))
             matchingFallbacks += "release"
+            manifestPlaceholders["huaweiAppId"] = huaweiNightlyAppId.takeIf { it.isNotBlank() }?.let { "appid=$it" }.orEmpty()
+            buildConfigField("String", "HUAWEI_APP_ID", "\"${huaweiNightlyAppId.replace("\"", "\\\"")}\"")
 
             applicationIdSuffix = ".nightly"
             versionNameSuffix = "-NIGHTLY"
@@ -176,7 +290,7 @@ afterEvaluate {
                         target = jniLibs
                             .resolve(f.parentFile.name)
                             .also { it.mkdirs() }
-                            .resolve("libqjs.so"), // disguise because fuck you
+                            .resolve("libqjs.so"),
                         overwrite = true
                     )
                 }
@@ -226,6 +340,8 @@ dependencies {
     implementation(projects.compose.persist)
     implementation(projects.compose.preferences)
     implementation(projects.compose.routing)
+    implementation(projects.compose.reordering)
+    implementation(libs.compose.reorderable)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.activity)
@@ -233,12 +349,12 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.util)
     implementation(libs.compose.shimmer)
-    implementation(libs.compose.reorderable)
     implementation(libs.compose.lottie)
     implementation(libs.compose.material3)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.ktor)
+    implementation(libs.coil.gif)
     implementation(libs.ktor.client.okhttp)
 
     implementation(libs.palette)
@@ -246,6 +362,7 @@ dependencies {
     runtimeOnly(projects.core.materialCompat)
 
     implementation(libs.exoplayer)
+    implementation(libs.newpipe.extractor)
     implementation(libs.exoplayer.workmanager)
     implementation(libs.media3.session)
     implementation(libs.media)
@@ -255,6 +372,10 @@ dependencies {
 
     //noinspection LoginCredentials
     implementation(libs.credentials)
+    implementation(libs.credentials.play.services)
+    implementation(libs.huawei.account)
+
+    implementation(libs.taglib)
 
     implementation(libs.kotlin.coroutines)
     implementation(libs.kotlin.immutable)

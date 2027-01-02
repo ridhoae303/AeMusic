@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -20,8 +21,11 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.workmanager.WorkManagerScheduler
+import app.exmusic.core.ui.utils.songBundle
 import app.exmusic.exilonium.Database
 import app.exmusic.exilonium.R
+import app.exmusic.exilonium.models.EventMediaType
+import app.exmusic.exilonium.preferences.PlayerPreferences
 import app.exmusic.exilonium.transaction
 import app.exmusic.exilonium.utils.ActionReceiver
 import app.exmusic.exilonium.utils.download
@@ -65,6 +69,8 @@ private val coroutineScope = CoroutineScope(
 // While the class is not a singleton (lifecycle), there should only be one download state at a time
 private val mutableDownloadState = MutableStateFlow(false)
 val downloadState = mutableDownloadState.asStateFlow()
+private val mutableDownloadProgress = MutableStateFlow(0f)
+val downloadProgress = mutableDownloadProgress.asStateFlow()
 
 private val downloadQueue =
     Channel<DownloadManager>(onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -79,6 +85,7 @@ private val progressUpdaterJob = coroutineScope.launch {
         }
 }
 
+private const val TAG = "PrecacheService"
 private const val DOWNLOAD_NOTIFICATION_UPDATE_INTERVAL = 1000L // default
 private const val DOWNLOAD_WORK_NAME = "precacher-work"
 
@@ -147,11 +154,12 @@ class PrecacheService : DownloadService(
     private var bound = false
     private var binder: PlayerService.Binder? = null
 
-    private fun ensureSongLabel(mediaId: String) {
-        if (songLabels.containsKey(mediaId)) return
+    private fun ensureSongLabel(downloadId: String) {
+        if (songLabels.containsKey(downloadId)) return
         coroutineScope.launch {
+            val mediaId = downloadId.substringBefore('|')
             val song = Database.songOnce(mediaId) ?: return@launch
-            formatSongLabel(song.title, song.artistsText)?.let { songLabels[mediaId] = it }
+            formatSongLabel(song.title, song.artistsText)?.let { songLabels[downloadId] = it }
         }
     }
 
@@ -159,6 +167,7 @@ class PrecacheService : DownloadService(
         super.onCreate()
 
         notificationActionReceiver.register(flags = ContextCompat.RECEIVER_EXPORTED)
+        mutableDownloadProgress.update { 0f }
         mutableDownloadState.update { false }
     }
 
@@ -172,27 +181,32 @@ class PrecacheService : DownloadService(
             toast(getString(R.string.error_pre_cache))
         }
 
-        val cache = BlockingDeferredCache {
+        suspend fun awaitBinder(): PlayerService.Binder {
             if (binder == null) suspendCancellableCoroutine { cont ->
                 synchronized(waiters) {
                     if (binder != null) cont.resume(Unit) else waiters += { cont.resume(Unit) }
                 }
             }
-            binder?.cache ?: run {
+            return binder ?: run {
                 toast(getString(R.string.error_pre_cache))
-                error("PlayerService failed to start, crashing...")
+                error("PlayerService failed to start")
             }
         }
+
+        val streamCache = BlockingDeferredCache { awaitBinder().cache }
+        val offlineCache = BlockingDeferredCache { awaitBinder().offlineCache }
 
         return DownloadManager(
             /* context = */ this,
             /* databaseProvider = */ PlayerService.createDatabaseProvider(this),
-            /* cache = */ cache,
+            offlineCache,
             /* upstreamFactory = */ PlayerService.createYouTubeDataSourceResolverFactory(
                 findMediaItem = { null },
                 context = this,
-                cache = cache,
-                chunkLength = null
+                cache = streamCache,
+                offlineCache = offlineCache,
+                cacheStreams = false,
+                chunkedPrecache = true
             ),
             /* executor = */ executor
         ).apply {
@@ -205,6 +219,8 @@ class PrecacheService : DownloadService(
                     override fun onIdle(downloadManager: DownloadManager) {
                         queuedIds.clear()
                         completedIds.clear()
+                        requestedDownloadIds.clear()
+                        mutableDownloadProgress.update { 0f }
                         mutableDownloadState.update { false }
                     }
 
@@ -220,6 +236,17 @@ class PrecacheService : DownloadService(
                             download.state == Download.STATE_FAILED
                         ) {
                             completedIds.add(id)
+                            if (requestedDownloadIds.remove(id)) {
+                                val label = songLabels[id] ?: id.substringBefore('|')
+                                if (download.state == Download.STATE_COMPLETED) {
+                                    toast(getString(R.string.download_successfully, label))
+                                } else {
+                                    val reason = finalException?.localizedMessage
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: getString(R.string.error_pre_cache)
+                                    toast(getString(R.string.download_failed, label, reason))
+                                }
+                            }
                         } else {
                             ensureSongLabel(id)
                         }
@@ -233,6 +260,7 @@ class PrecacheService : DownloadService(
                         val id = download.request.id
                         queuedIds.remove(id)
                         completedIds.remove(id)
+                        requestedDownloadIds.remove(id)
                         downloadQueue.trySend(downloadManager)
                     }
                 }
@@ -261,6 +289,7 @@ class PrecacheService : DownloadService(
         .setOnlyAlertOnce(true)
         .apply {
             val activeDownloads = downloads.filter { it.state != Download.STATE_STOPPED }
+            if (activeDownloads.isEmpty()) mutableDownloadProgress.update { 0f }
             if (activeDownloads.isNotEmpty() && notMetRequirements == 0) {
                 activeDownloads.forEach {
                     queuedIds.add(it.request.id)
@@ -269,14 +298,20 @@ class PrecacheService : DownloadService(
                 val activeDownload = activeDownloads.firstOrNull {
                     it.state == Download.STATE_DOWNLOADING
                 } ?: activeDownloads.first()
-                val total = maxOf(queuedIds.size, completedIds.size + activeDownloads.size)
+                val total = maxOf(
+                    queuedIds.size,
+                    downloads.count { it.state != Download.STATE_STOPPED },
+                    1
+                )
                 val currentIdx = (completedIds.size + 1).coerceAtMost(total)
-                val activeFraction = activeDownloads.sumOf {
-                    (it.percentDownloaded.takeIf { p -> p >= 0f } ?: 0f).toDouble()
-                } / 100.0
+                val activeFraction = downloads
+                    .filter { it.state == Download.STATE_DOWNLOADING }
+                    .sumOf { (it.percentDownloaded.coerceIn(0f, 100f) / 100f).toDouble() }
                 val queueProgress = (
-                    ((completedIds.size + activeFraction) / total.coerceAtLeast(1)) * 100.0
+                    ((completedIds.size.coerceAtMost(total) + activeFraction) / total) * 100.0
                     ).roundToInt().coerceIn(0, 100)
+                mutableDownloadProgress.update { queueProgress / 100f }
+                mutableDownloadState.update { true }
 
                 setContentTitle(songLabels[activeDownload.request.id] ?: getString(R.string.pre_cache))
                 setContentText("$currentIdx/$total")
@@ -300,6 +335,7 @@ class PrecacheService : DownloadService(
         }.let { }
 
         unregisterReceiver(notificationActionReceiver)
+        mutableDownloadProgress.update { 0f }
         mutableDownloadState.update { false }
     }
 
@@ -307,6 +343,7 @@ class PrecacheService : DownloadService(
         private val songLabels = ConcurrentHashMap<String, String>()
         private val queuedIds = ConcurrentHashMap.newKeySet<String>()
         private val completedIds = ConcurrentHashMap.newKeySet<String>()
+        private val requestedDownloadIds = ConcurrentHashMap.newKeySet<String>()
 
         private fun formatSongLabel(title: String?, artist: String?): String? =
             listOfNotNull(
@@ -314,35 +351,76 @@ class PrecacheService : DownloadService(
                 artist?.takeIf { it.isNotBlank() }
             ).joinToString(" - ").takeIf { it.isNotBlank() }
 
+        fun clearOfflineDownloads(context: Context) {
+            runCatching {
+                DownloadService.sendRemoveAllDownloads(context, PrecacheService::class.java, true)
+            }.recoverCatching {
+                DownloadService.sendRemoveAllDownloads(context, PrecacheService::class.java, false)
+            }
+        }
+
+        fun removeOfflineDownloads(context: Context, mediaId: String) {
+            val ids = listOf(mediaId) + listOf(EventMediaType.SONG, EventMediaType.VIDEO).flatMap { type ->
+                listOf("auto", "high", "standard", "data_saver").map { quality ->
+                    "$mediaId|$type|$quality"
+                }
+            }
+            ids.forEach { id ->
+                runCatching {
+                    DownloadService.sendRemoveDownload(context, PrecacheService::class.java, id, true)
+                }.recoverCatching {
+                    DownloadService.sendRemoveDownload(context, PrecacheService::class.java, id, false)
+                }
+            }
+        }
+
         fun scheduleCache(context: Context, mediaItem: MediaItem) {
             if (mediaItem.isLocal) return
 
+            val mediaType = mediaItem.mediaMetadata.extras?.songBundle?.wrapperMediaType
+                ?.takeIf { it == EventMediaType.SONG || it == EventMediaType.VIDEO }
+                ?: run {
+                    context.toast(context.getString(R.string.error_pre_cache))
+                    return
+                }
+            val downloadKey = "${mediaItem.mediaId}|$mediaType|${PlayerPreferences.streamQuality.key}"
             formatSongLabel(
                 mediaItem.mediaMetadata.title?.toString(),
                 mediaItem.mediaMetadata.artist?.toString()
-            )?.let { songLabels[mediaItem.mediaId] = it }
+            )?.let { songLabels[downloadKey] = it }
 
             val downloadRequest = DownloadRequest
                 .Builder(
-                    /* id      = */ mediaItem.mediaId,
+                    downloadKey,
                     /* uri     = */ mediaItem.requestMetadata.mediaUri
                         ?: "https://youtube.com/watch?v=${mediaItem.mediaId}".toUri()
                 )
-                .setCustomCacheKey(mediaItem.mediaId)
+                .setCustomCacheKey(downloadKey)
                 .setData(mediaItem.mediaId.encodeToByteArray())
                 .build()
 
             transaction {
-                runCatching {
-                    Database.insert(mediaItem)
-                }.also { if (it.isFailure) return@transaction }
+                val label = songLabels[downloadKey]
+                    ?: mediaItem.mediaMetadata.title?.toString()
+                    ?: mediaItem.mediaId
+                val databaseError = runCatching { Database.insert(mediaItem) }.exceptionOrNull()
+                if (databaseError != null) {
+                    val reason = databaseError.localizedMessage?.takeIf(String::isNotBlank)
+                        ?: context.getString(R.string.error_pre_cache)
+                    context.toast(context.getString(R.string.download_failed, label, reason))
+                    return@transaction
+                }
 
                 coroutineScope.launch {
-                    context.download<PrecacheService>(downloadRequest).exceptionOrNull()?.let {
-                        if (it is CancellationException) throw it
+                    requestedDownloadIds.add(downloadKey)
+                    context.download<PrecacheService>(downloadRequest).exceptionOrNull()?.let { error ->
+                        requestedDownloadIds.remove(downloadKey)
+                        if (error is CancellationException) throw error
 
-                        it.printStackTrace()
-                        context.toast(context.getString(R.string.error_pre_cache))
+                        Log.e(TAG, "Unable to queue offline download for $downloadKey", error)
+                        val reason = error.localizedMessage?.takeIf(String::isNotBlank)
+                            ?: context.getString(R.string.error_pre_cache)
+                        context.toast(context.getString(R.string.download_failed, label, reason))
                     }
                 }
             }

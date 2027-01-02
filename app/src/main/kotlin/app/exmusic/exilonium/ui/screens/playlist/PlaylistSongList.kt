@@ -187,7 +187,7 @@ fun PlaylistSongList(
             LazyColumn(
                 state = lazyListState,
                 contentPadding = LocalPlayerAwareWindowInsets.current
-                    .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                    .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                     .asPaddingValues(),
                 modifier = Modifier
                     .background(colorPalette.screenBackground)

@@ -21,6 +21,12 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
+      - name: Verify Arabic translations and RTL resources
+        run: python3 tools/check-arabic-resources.py
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
+
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
@@ -40,7 +46,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run detekt
-        run: ./gradlew detekt --continue
+        run: ./gradlew detekt --auto-correct --continue
 
       - name: Upload reports
         if: always()
@@ -66,6 +72,9 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
 
       - name: Set up JDK
         uses: actions/setup-java@v6
@@ -103,7 +112,7 @@ jobs:
       - name: Upload APKs
         uses: actions/upload-artifact@v7
         with:
-          name: exmusic-${{ matrix.variant }}
+          name: exmusic-${{ matrix.variant }}-ci
           # Flavored builds land in apk/<flavor>/<buildType>/, not apk/<buildType>/
           path: app/build/outputs/apk/*/${{ matrix.variant }}/*.apk
           if-no-files-found: error

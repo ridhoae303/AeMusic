@@ -1,5 +1,7 @@
 package app.exmusic.exilonium.ui.components
 
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.net.Uri
@@ -73,12 +75,12 @@ private const val SAMPLE_SIZE_PX = 32
 private const val CACHE_SIZE = 64
 private const val FADE_MS = 1_400
 private const val MIN_COLOR_CHANGE = 0.03f
-private const val PUBLISH_MS = 33L
+private const val PUBLISH_MS = 50L
 
 private const val LOOP_SECONDS = 45f
 private const val DOWNSCALE = 8
-private const val STEPS_PER_SECOND = 24f
-private const val AMBIENT_WAKE_MS = 40L
+private const val STEPS_PER_SECOND = 20f
+private const val AMBIENT_WAKE_MS = 50L
 
 private const val GLARE_LUMA = 194
 private const val GLARE_FROM = 0.35f
@@ -213,6 +215,9 @@ fun AuroraBackground(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val shouldAnimate = remember(context, animate) {
+        animate && (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice != true
+    }
     val scope = rememberCoroutineScope()
     val state = remember(scope) {
         val initial = artworkUri?.toString()?.let(ambientCache::get)
@@ -223,12 +228,12 @@ fun AuroraBackground(
 
     LaunchedEffect(artworkUri, fallbackColor) {
         if (artworkUri == null) {
-            state.update(AmbientSample(List(TONE_COUNT) { fallbackColor }, glare = 0f), animate = animate)
+            state.update(AmbientSample(List(TONE_COUNT) { fallbackColor }, glare = 0f), animate = shouldAnimate)
             return@LaunchedEffect
         }
         val key = artworkUri.toString()
         ambientCache.get(key)?.let {
-            state.update(it, animate = animate)
+            state.update(it, animate = shouldAnimate)
             return@LaunchedEffect
         }
         val request = ImageRequest.Builder(context)
@@ -243,13 +248,13 @@ fun AuroraBackground(
         val extracted = withContext(Dispatchers.Default) {
             extractAmbientSample(bitmap).also { ambientCache.put(key, it) }
         }
-        state.update(extracted, animate = animate)
+        state.update(extracted, animate = shouldAnimate)
     }
 
     val time = remember { mutableFloatStateOf(0f) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(animate, lifecycleOwner) {
-        if (!animate) return@LaunchedEffect
+    LaunchedEffect(shouldAnimate, lifecycleOwner) {
+        if (!shouldAnimate) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var lastNanos = 0L
             while (isActive) {

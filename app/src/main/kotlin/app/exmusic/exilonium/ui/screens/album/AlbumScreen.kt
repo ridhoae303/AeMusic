@@ -106,7 +106,8 @@ fun AlbumScreen(browseId: String) {
                                 thumbnailUrl = newAlbumPage.thumbnail?.url,
                                 year = newAlbumPage.year,
                                 authorsText = newAlbumPage.authors
-                                    ?.joinToString("") { it.name.orEmpty() },
+                                    ?.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+                                    ?.joinToString(", "),
                                 shareUrl = newAlbumPage.url,
                                 timestamp = System.currentTimeMillis(),
                                 bookmarkedAt = album?.bookmarkedAt,
@@ -138,12 +139,13 @@ fun AlbumScreen(browseId: String) {
                 beforeContent: (@Composable () -> Unit)?,
                 afterContent: (@Composable () -> Unit)?
             ) -> Unit = { beforeContent, afterContent ->
-                if (album?.timestamp == null) HeaderPlaceholder(modifier = Modifier.shimmer())
+                val resolvedTitle = album?.title ?: albumPage?.title
+                if (resolvedTitle == null && album?.timestamp == null) HeaderPlaceholder(modifier = Modifier.shimmer())
                 else {
                     val (colorPalette) = LocalAppearance.current
                     val context = LocalContext.current
 
-                    Header(title = album?.title ?: stringResource(R.string.unknown)) {
+                    Header(title = resolvedTitle ?: stringResource(R.string.unknown)) {
                         beforeContent?.invoke()
 
                         Spacer(modifier = Modifier.weight(1f))

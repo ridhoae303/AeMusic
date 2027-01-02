@@ -122,7 +122,7 @@ fun HomePlaylists(
                 GridCells.Adaptive(Dimensions.thumbnails.playlist + Dimensions.items.alternativePadding * 2)
             else GridCells.Fixed(1),
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues(),
             horizontalArrangement = Arrangement.spacedBy(Dimensions.items.alternativePadding),
             verticalArrangement = if (UIStatePreferences.playlistsAsGrid)
@@ -182,7 +182,7 @@ fun HomePlaylists(
                 }
             }
 
-            // TODO: clean up (also in BuiltInPlaylistScreen): icon etc. could live in BuiltInPlaylist (cleans up duplicate code mess)
+            // TODO: Move the shared icon configuration into BuiltInPlaylist and reuse it in BuiltInPlaylistScreen.
 
             if (BuiltInPlaylist.Favorites in builtInPlaylists) item(key = "favorites") {
                 PlaylistItem(
@@ -193,7 +193,6 @@ fun HomePlaylists(
                     thumbnailSize = Dimensions.thumbnails.playlist,
                     alternative = UIStatePreferences.playlistsAsGrid,
                     modifier = Modifier
-                        .animateItem()
                         .clickable { onBuiltInPlaylist(BuiltInPlaylist.Favorites) }
                 )
             }
@@ -207,7 +206,6 @@ fun HomePlaylists(
                     thumbnailSize = Dimensions.thumbnails.playlist,
                     alternative = UIStatePreferences.playlistsAsGrid,
                     modifier = Modifier
-                        .animateItem()
                         .clickable { onBuiltInPlaylist(BuiltInPlaylist.Offline) }
                 )
             }
@@ -224,7 +222,6 @@ fun HomePlaylists(
                     thumbnailSize = Dimensions.thumbnails.playlist,
                     alternative = UIStatePreferences.playlistsAsGrid,
                     modifier = Modifier
-                        .animateItem()
                         .clickable { onBuiltInPlaylist(BuiltInPlaylist.Top) }
                 )
             }
@@ -238,7 +235,6 @@ fun HomePlaylists(
                     thumbnailSize = Dimensions.thumbnails.playlist,
                     alternative = UIStatePreferences.playlistsAsGrid,
                     modifier = Modifier
-                        .animateItem()
                         .clickable { onBuiltInPlaylist(BuiltInPlaylist.History) }
                 )
             }
@@ -253,7 +249,6 @@ fun HomePlaylists(
                     alternative = UIStatePreferences.playlistsAsGrid,
                     modifier = Modifier
                         .clickable(onClick = { onPlaylistClick(playlistPreview.playlist) })
-                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
                 )
             }
 
@@ -289,7 +284,6 @@ fun HomePlaylists(
                                             playlist
                                         )
                                     })
-                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
                             )
                         }
                     }

@@ -13,7 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,11 +73,11 @@ fun MoodList(
     val lazyListState = rememberLazyListState()
 
     val endPaddingValues = windowInsets
-        .only(WindowInsetsSides.End)
+        .only(WindowInsetsSides.Horizontal)
         .asPaddingValues()
 
     val contentPadding = windowInsets
-        .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+        .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
         .asPaddingValues()
 
     val sectionTextModifier = Modifier

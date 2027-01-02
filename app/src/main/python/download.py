@@ -40,10 +40,16 @@ def _register_visionos():
     INNERTUBE_CLIENTS[VISIONOS] = client
 
 
-def download(quickjs_bin: str, video_id: str, visitor_data: str = "") -> str:
+def download(quickjs_bin: str, video_id: str, visitor_data: str = "", audio_quality: str = "auto") -> str:
     _register_visionos()
 
-    base = {"format": "bestaudio", "js_runtimes": {"quickjs": {"path": quickjs_bin}}}
+    format_selector = {
+        "auto": "bestaudio[acodec*=opus][abr>=128]/bestaudio[abr>=128]/bestaudio",
+        "high": "bestaudio",
+        "standard": "bestaudio[abr<=160]/bestaudio[abr<=192]/worstaudio",
+        "data_saver": "bestaudio[abr<=96]/worstaudio",
+    }.get(audio_quality, "bestaudio")
+    base = {"format": format_selector, "js_runtimes": {"quickjs": {"path": quickjs_bin}}}
     youtube_args = {"player_client": [VISIONOS]}
     if visitor_data:
         youtube_args["visitor_data"] = [visitor_data]

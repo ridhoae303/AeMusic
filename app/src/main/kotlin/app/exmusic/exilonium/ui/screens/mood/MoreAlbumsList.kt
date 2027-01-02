@@ -49,7 +49,7 @@ fun MoreAlbumsList(
     val (colorPalette) = LocalAppearance.current
     val windowInsets = LocalPlayerAwareWindowInsets.current
 
-    val endPaddingValues = windowInsets.only(WindowInsetsSides.End).asPaddingValues()
+    val endPaddingValues = windowInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
 
     var albumsPage by persist<BrowseResult>(tag = "more_albums/list")
     val data by remember {
@@ -75,7 +75,7 @@ fun MoreAlbumsList(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(Dimensions.thumbnails.album + Dimensions.items.horizontalPadding),
         contentPadding = windowInsets
-            .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+            .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
             .asPaddingValues(),
         modifier = modifier
             .background(colorPalette.screenBackground)

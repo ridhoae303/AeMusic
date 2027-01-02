@@ -62,7 +62,9 @@ import app.exmusic.exilonium.service.RestrictedVideoException
 import app.exmusic.exilonium.service.UnplayableException
 import app.exmusic.exilonium.service.VideoIdMismatchException
 import app.exmusic.exilonium.service.isLocal
+import app.exmusic.exilonium.ui.components.themed.LikeBurstEffect
 import app.exmusic.exilonium.ui.modifiers.onSwipe
+import app.exmusic.exilonium.utils.findCause
 import app.exmusic.exilonium.utils.forceSeekToNext
 import app.exmusic.exilonium.utils.forceSeekToPrevious
 import app.exmusic.exilonium.utils.isInPip
@@ -71,6 +73,7 @@ import app.exmusic.exilonium.utils.windowState
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlinx.coroutines.launch
+import java.io.FileNotFoundException
 import java.net.UnknownHostException
 import java.nio.channels.UnresolvedAddressException
 
@@ -78,8 +81,6 @@ import java.nio.channels.UnresolvedAddressException
 fun Thumbnail(
     isShowingLyrics: Boolean,
     onShowLyrics: (Boolean) -> Unit,
-    isShowingStatsForNerds: Boolean,
-    onShowStatsForNerds: (Boolean) -> Unit,
     onOpenDialog: () -> Unit,
     likedAt: Long?,
     setLikedAt: (Long?) -> Unit,
@@ -158,7 +159,7 @@ fun Thumbnail(
             label = ""
         )
         val blurRadius by animateDpAsState(
-            targetValue = if (isShowingLyrics || error != null || isShowingStatsForNerds) 8.dp else 0.dp,
+            targetValue = if (isShowingLyrics || error != null) 8.dp else 0.dp,
             animationSpec = tween(500),
             label = ""
         )
@@ -176,6 +177,7 @@ fun Thumbnail(
                 )
         ) {
             var height by remember { mutableIntStateOf(0) }
+            var likeBurstTrigger by remember(currentWindow.mediaItem.mediaId) { mutableIntStateOf(0) }
             val context = LocalContext.current
             val targetSizePx = (Dimensions.thumbnails.player.song - 64.dp).px
             val artworkUri = currentWindow.mediaItem.mediaMetadata.artworkUri
@@ -214,9 +216,11 @@ fun Thumbnail(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { onShowLyrics(true) },
-                            onLongPress = { onShowStatsForNerds(true) },
                             onDoubleTap = {
-                                if (likedAt == null) setLikedAt(System.currentTimeMillis())
+                                if (likedAt == null) {
+                                    setLikedAt(System.currentTimeMillis())
+                                    likeBurstTrigger++
+                                }
 
                                 coroutineScope.launch {
                                     val spec = tween<Float>(durationMillis = 500)
@@ -245,17 +249,10 @@ fun Thumbnail(
                 mediaMetadataProvider = currentWindow.mediaItem::mediaMetadata,
                 durationProvider = { binder?.player?.duration ?: C.TIME_UNSET },
                 onOpenDialog = onOpenDialog,
-                modifier = Modifier.height(height.px.dp),
+                modifier = if (isInPip) Modifier.fillMaxSize() else Modifier.height(height.px.dp),
                 shouldShowSynchronizedLyrics = shouldShowSynchronizedLyrics,
                 setShouldShowSynchronizedLyrics = setShouldShowSynchronizedLyrics,
                 showControls = showLyricsControls
-            )
-
-            StatsForNerds(
-                mediaId = currentWindow.mediaItem.mediaId,
-                isDisplayed = isShowingStatsForNerds && error == null,
-                onDismiss = { onShowStatsForNerds(false) },
-                modifier = Modifier.height(height.px.dp)
             )
 
             Image(
@@ -273,23 +270,35 @@ fun Thumbnail(
                         shadowElevation = 8.dp.px.toFloat()
                     )
             )
+            LikeBurstEffect(
+                trigger = likeBurstTrigger,
+                modifier = Modifier.fillMaxSize()
+            )
 
             PlaybackError(
                 isDisplayed = error != null,
                 messageProvider = {
-                    if (currentWindow.mediaItem.isLocal) stringResource(R.string.error_local_music_deleted)
-                    else when (error?.cause?.cause) {
-                        is UnresolvedAddressException, is UnknownHostException ->
+                    when {
+                        currentWindow.mediaItem.isLocal &&
+                            error?.findCause<FileNotFoundException>() != null ->
+                            stringResource(R.string.error_local_music_deleted)
+
+                        error?.findCause<UnresolvedAddressException>() != null ||
+                            error?.findCause<UnknownHostException>() != null ->
                             stringResource(R.string.error_network)
 
-                        is PlayableFormatNotFoundException -> stringResource(R.string.error_unplayable)
+                        error?.findCause<PlayableFormatNotFoundException>() != null ->
+                            stringResource(R.string.error_unplayable)
 
-                        is UnplayableException -> stringResource(R.string.error_source_deleted)
+                        error?.findCause<UnplayableException>() != null ->
+                            stringResource(R.string.error_source_deleted)
 
-                        is LoginRequiredException, is RestrictedVideoException ->
+                        error?.findCause<LoginRequiredException>() != null ||
+                            error?.findCause<RestrictedVideoException>() != null ->
                             stringResource(R.string.error_server_restrictions)
 
-                        is VideoIdMismatchException -> stringResource(R.string.error_id_mismatch)
+                        error?.findCause<VideoIdMismatchException>() != null ->
+                            stringResource(R.string.error_id_mismatch)
 
                         else -> stringResource(R.string.error_unknown_playback)
                     }

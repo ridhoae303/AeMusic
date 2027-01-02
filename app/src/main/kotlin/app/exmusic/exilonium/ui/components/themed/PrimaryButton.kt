@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import app.exmusic.core.ui.LocalAppearance
-import app.exmusic.core.ui.surface
 import app.exmusic.core.ui.utils.roundedShape
 import app.exmusic.exilonium.utils.performConfirmHaptic
 import app.exmusic.exilonium.utils.rememberHapticFeedback
@@ -30,22 +29,23 @@ fun PrimaryButton(
     val haptic = rememberHapticFeedback()
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(16.dp.roundedShape)
+            .size(52.dp)
+            .clip(18.dp.roundedShape)
+            .background(colorPalette.background2)
             .clickable(enabled = enabled) {
                 haptic.performConfirmHaptic()
                 onClick()
             }
-            .background(colorPalette.surface)
-            .size(62.dp)
     ) {
         Image(
             painter = painterResource(icon),
             contentDescription = null,
-            colorFilter = ColorFilter.tint(colorPalette.text),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(20.dp)
+            colorFilter = ColorFilter.tint(
+                if (enabled) colorPalette.text else colorPalette.textDisabled
+            ),
+            modifier = Modifier.size(20.dp)
         )
     }
 }

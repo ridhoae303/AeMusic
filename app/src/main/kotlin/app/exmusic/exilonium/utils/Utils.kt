@@ -4,6 +4,7 @@ package app.exmusic.exilonium.utils
 
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import androidx.annotation.OptIn
@@ -14,7 +15,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import app.exmusic.core.ui.utils.SongBundleAccessor
+import app.exmusic.core.ui.utils.songBundle
 import app.exmusic.exilonium.R
+import app.exmusic.exilonium.models.EventMediaType
 import app.exmusic.exilonium.models.Song
 import app.exmusic.exilonium.preferences.AppearancePreferences
 import app.exmusic.exilonium.service.LOCAL_KEY_PREFIX
@@ -31,56 +34,66 @@ import kotlinx.coroutines.isActive
 import kotlin.time.Duration
 
 val Innertube.SongItem.asMediaItem: MediaItem
-    get() = MediaItem.Builder()
+    get() {
+        val artistReferences = authors.orEmpty().mapNotNull { author ->
+            val name = author.name?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val id = author.endpoint?.browseId ?: return@mapNotNull null
+            name to id
+        }
+        return MediaItem.Builder()
         .setMediaId(key)
         .setUri(key)
-        .setCustomCacheKey(key)
+        .setCustomCacheKey("$key|SONG")
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(info?.name)
-                .setArtist(authors?.joinToString("") { it.name.orEmpty() })
+                .setArtist(authors?.joinToString(", ") { it.name.orEmpty() })
                 .setAlbumTitle(album?.name)
                 .setArtworkUri(thumbnail?.url?.toUri())
                 .setExtras(
                     SongBundleAccessor.bundle {
                         albumId = album?.endpoint?.browseId
                         durationText = this@asMediaItem.durationText
-                        artistNames = authors
-                            ?.filter { it.endpoint != null }
-                            ?.mapNotNull { it.name }
-                        artistIds = authors?.mapNotNull { it.endpoint?.browseId }
+                        artistNames = artistReferences.map { it.first }
+                        artistIds = artistReferences.map { it.second }
                         explicit = this@asMediaItem.explicit
+                        wrapperMediaType = EventMediaType.SONG
                     }
                 )
                 .build()
         )
         .build()
+    }
 
 val Innertube.VideoItem.asMediaItem: MediaItem
-    get() = MediaItem.Builder()
+    get() {
+        val artistReferences = authors.orEmpty().mapNotNull { author ->
+            val name = author.name?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val id = author.endpoint?.browseId ?: return@mapNotNull null
+            name to id
+        }
+        return MediaItem.Builder()
         .setMediaId(key)
         .setUri(key)
-        .setCustomCacheKey(key)
+        .setCustomCacheKey("$key|VIDEO")
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(info?.name)
-                .setArtist(authors?.joinToString("") { it.name.orEmpty() })
+                .setArtist(authors?.joinToString(", ") { it.name.orEmpty() })
                 .setArtworkUri(thumbnail?.url?.toUri())
                 .setExtras(
                     SongBundleAccessor.bundle {
                         durationText = this@asMediaItem.durationText
-                        artistNames = if (isOfficialMusicVideo) authors
-                            ?.filter { it.endpoint != null }
-                            ?.mapNotNull { it.name }
-                        else null
-                        artistIds = if (isOfficialMusicVideo) authors
-                            ?.mapNotNull { it.endpoint?.browseId }
-                        else null
+                        // The by-line supplies the uploader used by channel ranking.
+                        artistNames = artistReferences.map { it.first }
+                        artistIds = artistReferences.map { it.second }
+                        wrapperMediaType = EventMediaType.VIDEO
                     }
                 )
                 .build()
         )
         .build()
+    }
 
 val Playlist.Video.asMediaItem: MediaItem?
     get() {
@@ -89,7 +102,7 @@ val Playlist.Video.asMediaItem: MediaItem?
         return MediaItem.Builder()
             .setMediaId(key)
             .setUri(key)
-            .setCustomCacheKey(key)
+            .setCustomCacheKey("$key|VIDEO")
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -105,6 +118,7 @@ val Playlist.Video.asMediaItem: MediaItem?
                             }
                             artistNames = listOf(uploaderName)
                             artistIds = uploaderId?.let { listOf(it) }
+                            wrapperMediaType = EventMediaType.VIDEO
                         }
                     )
                     .build()
@@ -113,7 +127,16 @@ val Playlist.Video.asMediaItem: MediaItem?
     }
 
 val Song.asMediaItem: MediaItem
-    get() = MediaItem.Builder()
+    get() = asMediaItem(EventMediaType.SONG)
+
+fun Song.asMediaItem(mediaType: String): MediaItem {
+    val local = isLocal
+    val resolvedType = if (mediaType == EventMediaType.VIDEO) {
+        EventMediaType.VIDEO
+    } else {
+        EventMediaType.SONG
+    }
+    return MediaItem.Builder()
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)
@@ -123,19 +146,66 @@ val Song.asMediaItem: MediaItem
                     SongBundleAccessor.bundle {
                         durationText = this@asMediaItem.durationText
                         explicit = this@asMediaItem.explicit
+                        // Local MediaStore rows have no Wrapper media type.
+                        wrapperMediaType = resolvedType.takeUnless { local }
                     }
                 )
                 .build()
         )
         .setMediaId(id)
         .setUri(
-            if (isLocal) ContentUris.withAppendedId(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                id.substringAfter(LOCAL_KEY_PREFIX).toLong()
-            ) else id.toUri()
+            if (local) {
+                val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+                ContentUris.withAppendedId(
+                    collection,
+                    id.substringAfter(LOCAL_KEY_PREFIX).toLong()
+                )
+            } else id.toUri()
         )
-        .setCustomCacheKey(id)
+        .setCustomCacheKey(if (local) id else "$id|$resolvedType")
         .build()
+}
+
+/** Rebuilds the playback URI from the stable media ID after a persisted queue is restored. */
+fun MediaItem.withRestoredPlaybackUri(): MediaItem {
+    val restoredUri = if (isLocal) {
+        // MediaItem is persisted in Room with its original MediaStore URI. Preserve that exact
+        // URI first: external_primary and removable-volume URIs are not interchangeable with a
+        // URI reconstructed from a `local:<row-id>` key after process death.
+        val persistedMediaStoreUri = localConfiguration?.uri?.takeIf { uri ->
+            uri.scheme == "content" &&
+                uri.authority == "media" &&
+                uri.pathSegments.any { it == "audio" } &&
+                uri.pathSegments.any { it == "media" }
+        }
+        persistedMediaStoreUri ?: run {
+            val audioId = mediaId.removePrefix(LOCAL_KEY_PREFIX).toLongOrNull() ?: return this
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
+            ContentUris.withAppendedId(collection, audioId)
+        }
+    } else {
+        mediaId.toUri()
+    }
+    val wrapperMediaType = mediaMetadata.extras?.songBundle?.wrapperMediaType
+    val restoredCacheKey = when {
+        isLocal -> mediaId
+        wrapperMediaType == EventMediaType.SONG -> "$mediaId|SONG"
+        wrapperMediaType == EventMediaType.VIDEO -> "$mediaId|VIDEO"
+        else -> mediaId
+    }
+    return buildUpon()
+        .setUri(restoredUri)
+        .setCustomCacheKey(restoredCacheKey)
+        .build()
+}
 
 val Duration.formatted
     @Composable get() = toComponents { hours, minutes, _, _ ->

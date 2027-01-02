@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicText
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.exmusic.core.ui.LocalAppearance
 import app.exmusic.exilonium.R
+import app.exmusic.exilonium.auth.SpotifyPlaylistAccess
 import app.exmusic.exilonium.importer.CsvColumns
 import app.exmusic.exilonium.importer.CsvPlaylist
 import app.exmusic.exilonium.importer.ImportResult
@@ -50,7 +53,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.io.IOException
 import java.io.InputStream
+import java.security.GeneralSecurityException
 
 /** Playlists are tiny; anything bigger than this was not meant to be a playlist. */
 private const val MAX_CSV_CHARS = 4 * 1024 * 1024
@@ -75,6 +81,7 @@ private object OpenAnyDocument : ActivityResultContract<Unit, Uri?>() {
 private sealed interface ImportStep {
     data class Mapping(val playlist: CsvPlaylist, val name: String) : ImportStep
     data class Naming(val songs: List<ImportedSong>, val name: String) : ImportStep
+    data object FetchingSpotify : ImportStep
     data class Running(val processed: Int, val total: Int) : ImportStep
     data class Finished(val result: ImportResult, val total: Int) : ImportStep
 }
@@ -91,6 +98,9 @@ fun ImportSettingsGroup(modifier: Modifier = Modifier) {
 
     var step by remember { mutableStateOf<ImportStep?>(null) }
     var importJob by remember { mutableStateOf<Job?>(null) }
+    var spotifyPlaylistDialog by remember { mutableStateOf(false) }
+    val spotifyConnected by SpotifyPlaylistAccess.connected.collectAsState()
+    LaunchedEffect(context) { SpotifyPlaylistAccess.refresh(context) }
 
     val invalidMessage = stringResource(R.string.import_csv_invalid)
     val chooserMessage = stringResource(R.string.no_file_chooser_installed)
@@ -148,6 +158,23 @@ fun ImportSettingsGroup(modifier: Modifier = Modifier) {
                 }
             }
         )
+
+        ImportStep.FetchingSpotify -> DefaultDialog(onDismiss = { }) {
+            BasicText(
+                text = stringResource(R.string.spotify_fetching_playlist),
+                style = typography.s.semiBold
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            DialogTextButton(
+                text = stringResource(R.string.cancel),
+                onClick = {
+                    importJob?.cancel()
+                    importJob = null
+                    step = null
+                }
+            )
+        }
 
         is ImportStep.Running -> DefaultDialog(onDismiss = { }) {
             BasicText(
@@ -243,6 +270,79 @@ fun ImportSettingsGroup(modifier: Modifier = Modifier) {
             }
         )
     }
+
+    SettingsGroup(title = stringResource(R.string.spotify)) {
+        SettingsEntry(
+            title = stringResource(
+                if (spotifyConnected) R.string.spotify_disconnect else R.string.spotify_sign_in
+            ),
+            text = stringResource(
+                if (spotifyConnected) R.string.spotify_connected_description
+                else if (SpotifyPlaylistAccess.isConfigured) R.string.spotify_sign_in_description
+                else R.string.spotify_not_configured
+            ),
+            onClick = {
+                if (spotifyConnected) {
+                    SpotifyPlaylistAccess.disconnect(context)
+                } else {
+                    runCatching { SpotifyPlaylistAccess.beginAuthorization(context) }
+                        .onFailure { context.toast(it.message ?: context.getString(R.string.spotify_sign_in_failed)) }
+                }
+            },
+            isEnabled = spotifyConnected || SpotifyPlaylistAccess.isConfigured
+        )
+        SettingsEntry(
+            title = stringResource(R.string.spotify_import_playlist),
+            text = stringResource(R.string.spotify_import_playlist_description),
+            onClick = { spotifyPlaylistDialog = true },
+            isEnabled = spotifyConnected
+        )
+    }
+
+    if (spotifyPlaylistDialog) TextFieldDialog(
+        hintText = stringResource(R.string.spotify_playlist_link),
+        initialTextInput = "",
+        onDismiss = { spotifyPlaylistDialog = false },
+        onAccept = { link ->
+            spotifyPlaylistDialog = false
+            step = ImportStep.FetchingSpotify
+            importJob = coroutineScope.launch {
+                val playlist = try {
+                    SpotifyPlaylistAccess.fetchPlaylist(context, link)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: IOException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                } catch (error: JSONException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                } catch (error: GeneralSecurityException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                } catch (error: IllegalArgumentException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                } catch (error: IllegalStateException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                } catch (error: SecurityException) {
+                    step = null
+                    context.toast(error.message ?: context.getString(R.string.spotify_import_failed))
+                    return@launch
+                }
+                step = if (playlist.songs.isEmpty()) null else ImportStep.Naming(
+                    songs = playlist.songs,
+                    name = playlist.name
+                )
+            }
+        }
+    )
 }
 
 @Composable

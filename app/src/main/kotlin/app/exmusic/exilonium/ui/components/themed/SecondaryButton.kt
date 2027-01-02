@@ -42,7 +42,9 @@ fun SecondaryButton(
         Image(
             painter = painterResource(iconId),
             contentDescription = null,
-            colorFilter = ColorFilter.tint(colorPalette.text),
+            colorFilter = ColorFilter.tint(
+                if (enabled) colorPalette.text else colorPalette.textDisabled
+            ),
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(18.dp)

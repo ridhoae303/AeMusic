@@ -11,7 +11,6 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 
 object UIStatePreferences : GlobalPreferencesHolder() {
-    var homeScreenTabIndex by int(0)
     var searchResultScreenTabIndex by int(0)
 
     var artistScreenTabIndexProperty = int(0)

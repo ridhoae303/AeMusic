@@ -76,8 +76,7 @@ object Innertube {
     private val SOCKET_TIMEOUT = 30.seconds
 
     /**
-     * Short on purpose: the probe stands between the user and the first note, so a CDN that will
-     * not answer quickly is better treated as unknown than waited on.
+     * Keep the probe short so an unresponsive CDN does not delay playback.
      */
     private val PROBE_TIMEOUT = 5.seconds
 
@@ -330,7 +329,7 @@ object Innertube {
     )
 
     data class NextPage(
-        val itemsPage: ItemsPage<SongItem>?,
+        val itemsPage: ItemsPage<Item>?,
         val playlistId: String?,
         val params: String? = null,
         val playlistSetVideoId: String? = null

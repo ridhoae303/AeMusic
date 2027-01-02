@@ -5,16 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -24,8 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,45 +26,31 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import app.exmusic.core.ui.utils.isAtLeastAndroid12
 import app.exmusic.core.ui.utils.isAtLeastAndroid6
+import com.ridhoae303.touchfx.TouchEvent
 import app.exmusic.exilonium.Database
-import app.exmusic.exilonium.DatabaseDependency
-import app.exmusic.exilonium.LocalPlayerServiceBinder
 import app.exmusic.exilonium.R
 import app.exmusic.exilonium.preferences.AppearancePreferences
 import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.preferences.PlayerPreferences
 import app.exmusic.exilonium.query
 import app.exmusic.exilonium.service.PlayerMediaBrowserService
-import app.exmusic.exilonium.service.PrecacheService
-import app.exmusic.exilonium.ui.components.themed.SecondaryTextButton
 import app.exmusic.exilonium.ui.components.themed.SliderDialog
 import app.exmusic.exilonium.ui.components.themed.SliderDialogBody
 import app.exmusic.exilonium.ui.screens.Route
-import app.exmusic.exilonium.ui.screens.logsRoute
-import app.exmusic.exilonium.utils.findActivity
-import app.exmusic.exilonium.utils.intent
 import app.exmusic.exilonium.utils.isIgnoringBatteryOptimizations
-import app.exmusic.exilonium.utils.smoothScrollToBottom
 import app.exmusic.exilonium.utils.toast
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
-import kotlin.system.exitProcess
-import kotlin.time.Duration.Companion.milliseconds
 
 @SuppressLint("BatteryLife")
 @Route
 @Composable
-fun OtherSettings() {
+fun OtherSettings(highlightItem: String? = null) {
     val context = LocalContext.current
-    val binder = LocalPlayerServiceBinder.current
     val uriHandler = LocalUriHandler.current
 
     val scrollState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
 
     var isAndroidAutoEnabled by remember {
         val component = ComponentName(context, PlayerMediaBrowserService::class.java)
@@ -107,9 +86,27 @@ fun OtherSettings() {
     }.collectAsState(initial = 0)
 
     SettingsCategoryScreen(
-        title = stringResource(R.string.other),
+        title = stringResource(R.string.general),
         scrollState = scrollState
     ) {
+        SettingsGroup(title = stringResource(R.string.general)) {
+            SwitchSettingsEntry(
+                title = stringResource(R.string.pip),
+                text = stringResource(R.string.pip_description),
+                isChecked = AppearancePreferences.autoPip,
+                onCheckedChange = { AppearancePreferences.autoPip = it },
+                highlighted = highlightItem == "pip"
+            )
+            SwitchSettingsEntry(
+                title = stringResource(R.string.touch_effects),
+                text = stringResource(R.string.touch_effects_description),
+                isChecked = AppearancePreferences.touchEffectsEnabled,
+                onCheckedChange = { enabled ->
+                    AppearancePreferences.touchEffectsEnabled = enabled
+                    TouchEvent.setTouchEffectsEnabled(enabled)
+                }
+            )
+        }
         SettingsGroup(title = stringResource(R.string.android_auto)) {
             SwitchSettingsEntry(
                 title = stringResource(R.string.android_auto),
@@ -194,10 +191,6 @@ fun OtherSettings() {
                 )
             }
 
-            if (isAtLeastAndroid12) SettingsDescription(
-                text = stringResource(R.string.service_lifetime_warning_android_12)
-            )
-
             val errorMsg = stringResource(R.string.no_battery_optimization_settings_found)
             SettingsEntry(
                 title = stringResource(R.string.ignore_battery_optimizations),
@@ -223,14 +216,12 @@ fun OtherSettings() {
                 isEnabled = !isIgnoringBatteryOptimizations
             )
 
-            AnimatedVisibility(!isAtLeastAndroid12 || isIgnoringBatteryOptimizations) {
-                SwitchSettingsEntry(
-                    title = stringResource(R.string.invincible_service),
-                    text = stringResource(R.string.invincible_service_description),
-                    isChecked = PlayerPreferences.isInvincibilityEnabled,
-                    onCheckedChange = { PlayerPreferences.isInvincibilityEnabled = it }
-                )
-            }
+            SwitchSettingsEntry(
+                title = stringResource(R.string.invincible_service),
+                text = stringResource(R.string.invincible_service_description),
+                isChecked = PlayerPreferences.isInvincibilityEnabled,
+                onCheckedChange = { PlayerPreferences.isInvincibilityEnabled = it }
+            )
 
             SettingsEntry(
                 title = stringResource(R.string.need_help),
@@ -238,89 +229,6 @@ fun OtherSettings() {
                 onClick = {
                     uriHandler.openUri("https://dontkillmyapp.com/")
                 }
-            )
-
-            SettingsDescription(text = stringResource(R.string.service_lifetime_report_issue))
-        }
-
-        var showTroubleshoot by rememberSaveable { mutableStateOf(false) }
-
-        AnimatedContent(showTroubleshoot, label = "") { show ->
-            if (show) SettingsGroup(
-                title = stringResource(R.string.troubleshooting),
-                description = stringResource(R.string.troubleshooting_warning),
-                important = true
-            ) {
-                val troubleshootScope = rememberCoroutineScope()
-                var reloading by rememberSaveable { mutableStateOf(false) }
-
-                SecondaryTextButton(
-                    text = stringResource(R.string.reload_app_internals),
-                    onClick = {
-                        if (!reloading) troubleshootScope.launch {
-                            reloading = true
-                            with(context) {
-                                stopService(intent<PrecacheService>())
-                            }
-                            binder?.restartForegroundOrStop()
-                            DatabaseDependency.reload()
-                            reloading = false
-                        }
-                    },
-                    enabled = !reloading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp)
-                        .padding(horizontal = 16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                SecondaryTextButton(
-                    text = stringResource(R.string.kill_app),
-                    onClick = {
-                        binder?.stopRadio()
-                        binder?.invincible = false
-                        context.findActivity().finishAndRemoveTask()
-                        binder?.restartForegroundOrStop()
-                        troubleshootScope.launch {
-                            delay(500L.milliseconds)
-                            Handler(Looper.getMainLooper()).postAtFrontOfQueue { exitProcess(0) }
-                        }
-                    },
-                    enabled = !reloading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp)
-                        .padding(horizontal = 16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                SecondaryTextButton(
-                    text = stringResource(R.string.show_logs),
-                    onClick = {
-                        logsRoute.global()
-                    },
-                    enabled = !reloading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp)
-                        .padding(horizontal = 16.dp)
-                )
-            } else SecondaryTextButton(
-                text = stringResource(R.string.show_troubleshoot_section),
-                onClick = {
-                    coroutineScope.launch {
-                        delay(500.milliseconds)
-                        scrollState.smoothScrollToBottom()
-                    }
-                    showTroubleshoot = true
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, bottom = 16.dp)
-                    .padding(horizontal = 16.dp)
             )
         }
     }

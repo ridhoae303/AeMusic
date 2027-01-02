@@ -115,13 +115,14 @@ fun ArtistScreen(browseId: String) {
 
             val headerContent: @Composable (textButton: (@Composable () -> Unit)?) -> Unit =
                 { textButton ->
-                    if (artist?.timestamp == null) HeaderPlaceholder(
+                    val resolvedName = artist?.name ?: artistPage?.name
+                    if (resolvedName == null && artist?.timestamp == null) HeaderPlaceholder(
                         modifier = Modifier.shimmer()
                     ) else {
                         val (colorPalette) = LocalAppearance.current
                         val context = LocalContext.current
 
-                        Header(title = artist?.name ?: stringResource(R.string.unknown)) {
+                        Header(title = resolvedName ?: stringResource(R.string.unknown)) {
                             textButton?.invoke()
 
                             Spacer(modifier = Modifier.weight(1f))

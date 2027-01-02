@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import app.exmusic.compose.routing.Route0
 import app.exmusic.compose.routing.Route1
+import app.exmusic.compose.routing.Route2
 import app.exmusic.compose.routing.Route3
 import app.exmusic.compose.routing.Route4
 import app.exmusic.compose.routing.RouteHandlerScope
@@ -19,11 +20,12 @@ import app.exmusic.exilonium.preferences.DataPreferences
 import app.exmusic.exilonium.query
 import app.exmusic.exilonium.ui.screens.album.AlbumScreen
 import app.exmusic.exilonium.ui.screens.artist.ArtistScreen
+import app.exmusic.exilonium.ui.screens.equalizer.EqualizerScreen
 import app.exmusic.exilonium.ui.screens.pipedplaylist.PipedPlaylistScreen
 import app.exmusic.exilonium.ui.screens.playlist.PlaylistScreen
+import app.exmusic.exilonium.ui.screens.profile.ProfileScreen
 import app.exmusic.exilonium.ui.screens.search.SearchScreen
 import app.exmusic.exilonium.ui.screens.searchresult.SearchResultScreen
-import app.exmusic.exilonium.ui.screens.settings.LogsScreen
 import app.exmusic.exilonium.ui.screens.settings.SettingsScreen
 import app.exmusic.exilonium.utils.toast
 import io.ktor.http.Url
@@ -41,13 +43,15 @@ val albumRoute = Route1<String>("albumRoute")
 val artistRoute = Route1<String>("artistRoute")
 val builtInPlaylistRoute = Route1<BuiltInPlaylist>("builtInPlaylistRoute")
 val localPlaylistRoute = Route1<Long>("localPlaylistRoute")
-val logsRoute = Route0("logsRoute")
 val pipedPlaylistRoute = Route3<String, String, String>("pipedPlaylistRoute")
 val playlistRoute = Route4<String, String?, Int?, Boolean>("playlistRoute")
 val moodRoute = Route1<Mood>("moodRoute")
 val searchResultRoute = Route1<String>("searchResultRoute")
 val searchRoute = Route1<String>("searchRoute")
 val settingsRoute = Route0("settingsRoute")
+val settingsShortcutRoute = Route2<Int, String>("settingsShortcutRoute")
+val profileRoute = Route0("profileRoute")
+val equalizerRoute = Route0("equalizerRoute")
 
 @Composable
 fun RouteHandlerScope.GlobalRoutes() {
@@ -60,10 +64,6 @@ fun RouteHandlerScope.GlobalRoutes() {
 
     artistRoute { browseId ->
         ArtistScreen(browseId = browseId)
-    }
-
-    logsRoute {
-        LogsScreen()
     }
 
     pipedPlaylistRoute { apiBaseUrl, sessionToken, playlistId ->
@@ -88,6 +88,18 @@ fun RouteHandlerScope.GlobalRoutes() {
 
     settingsRoute {
         SettingsScreen()
+    }
+
+    settingsShortcutRoute { initialTab, focusItem ->
+        SettingsScreen(initialTab = initialTab, initialFocusItem = focusItem)
+    }
+
+    profileRoute {
+        ProfileScreen()
+    }
+
+    equalizerRoute {
+        EqualizerScreen(onBack = pop)
     }
 
     searchRoute { initialTextInput ->

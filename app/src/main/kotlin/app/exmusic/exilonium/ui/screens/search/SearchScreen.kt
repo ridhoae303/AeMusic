@@ -1,23 +1,31 @@
 package app.exmusic.exilonium.ui.screens.search
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import app.exmusic.exilonium.ui.components.themed.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -122,75 +132,101 @@ fun SearchScreen(
                 primaryContent = {
                     Header(
                         titleContent = {
-                            @Suppress("DEPRECATION")
-                            BasicTextField(
-                                value = textFieldValue,
-                                onValueChange = onTextFieldValueChanged,
-                                textStyle = typography.xxl.medium.align(TextAlign.End),
-                                singleLine = true,
-                                maxLines = 1,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = {
-                                        if (tabIndex == ONLINE_TAB &&
-                                            textFieldValue.text.isNotEmpty()
-                                        ) onSearch(textFieldValue.text)
-                                        else keyboardController?.hide()
-                                    }
-                                ),
-                                cursorBrush = SolidColor(colorPalette.text),
-                                decorationBox = { innerTextField ->
-                                    Box {
-                                        AnimatedVisibility(
-                                            visible = textFieldValue.text.isEmpty(),
-                                            enter = fadeIn(tween(durationMillis = 300)),
-                                            exit = fadeOut(tween(durationMillis = 300)),
-                                            modifier = Modifier.align(Alignment.CenterEnd)
-                                        ) {
-                                            BasicText(
-                                                text = stringResource(R.string.search_placeholder),
-                                                maxLines = 1,
-                                                style = typography.xxl.secondary
-                                            )
-                                        }
+                            Surface(
+                                color = colorPalette.background1,
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.search),
+                                        contentDescription = null,
+                                        colorFilter = ColorFilter.tint(colorPalette.textSecondary),
+                                        modifier = Modifier.size(21.dp)
+                                    )
 
-                                        innerTextField()
-                                    }
-                                },
-                                modifier = Modifier.focusRequester(focusRequester)
-                            )
-                        },
-                        actionsContent = {
-                            if (playlistId != null) {
-                                val isAlbum = playlistId.startsWith("OLAK5uy_")
+                                    @Suppress("DEPRECATION")
+                                    BasicTextField(
+                                        value = textFieldValue,
+                                        onValueChange = onTextFieldValueChanged,
+                                        textStyle = typography.xxl.medium.align(TextAlign.Start),
+                                        singleLine = true,
+                                        maxLines = 1,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                if (tabIndex == ONLINE_TAB &&
+                                                    textFieldValue.text.isNotEmpty()
+                                                ) onSearch(textFieldValue.text)
+                                                else keyboardController?.hide()
+                                            }
+                                        ),
+                                        cursorBrush = SolidColor(colorPalette.text),
+                                        decorationBox = { innerTextField ->
+                                            Box(contentAlignment = Alignment.CenterStart) {
+                                                val placeholderAlpha = animateFloatAsState(
+                                                    targetValue = if (textFieldValue.text.isEmpty()) 1f else 0f,
+                                                    animationSpec = tween(durationMillis = 300),
+                                                    label = "search_placeholder_alpha"
+                                                ).value
+                                                if (placeholderAlpha > 0f) {
+                                                    BasicText(
+                                                        text = stringResource(R.string.search_placeholder),
+                                                        maxLines = 1,
+                                                        style = typography.xxl.secondary,
+                                                        modifier = Modifier.graphicsLayer {
+                                                            alpha = placeholderAlpha
+                                                        }
+                                                    )
+                                                }
 
-                                SecondaryTextButton(
-                                    text = if (isAlbum) stringResource(R.string.view_album)
-                                    else stringResource(R.string.view_playlist),
-                                    onClick = { onViewPlaylist(textFieldValue.text) }
-                                )
+                                                innerTextField()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusRequester(focusRequester)
+                                    )
+
+                                    if (playlistId != null) {
+                                        val isAlbum = playlistId.startsWith("OLAK5uy_")
+                                        SecondaryTextButton(
+                                            text = if (isAlbum) stringResource(R.string.view_album)
+                                            else stringResource(R.string.view_playlist),
+                                            onClick = { onViewPlaylist(textFieldValue.text) }
+                                        )
+                                    }
+
+                                    if (textFieldValue.text.isNotEmpty()) SecondaryTextButton(
+                                        text = stringResource(R.string.clear),
+                                        onClick = { onTextFieldValueChanged(TextFieldValue()) }
+                                    )
+                                }
                             }
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            if (textFieldValue.text.isNotEmpty()) SecondaryTextButton(
-                                text = stringResource(R.string.clear),
-                                onClick = { onTextFieldValueChanged(TextFieldValue()) }
-                            )
                         },
+                        actionsContent = {},
                         modifier = Modifier.padding(
                             windowInsets
-                                .only(WindowInsetsSides.Top + WindowInsetsSides.End)
+                                .only(WindowInsetsSides.Horizontal)
                                 .asPaddingValues()
                         )
                     )
                 },
+                tabsBelowPrimaryContent = true,
                 // the keyboard shortens the screen instead of covering the end of it, so that the
                 // results stop where it starts rather than being laid out underneath it
                 modifier = Modifier.imePadding()
             ) { currentTabIndex ->
-                // the search bar above already took the top inset, and the keyboard is now part of
-                // the layout rather than something the content has to pad itself away from
+                // The scaffold navigation bar consumes the top inset; the search content keeps
+                // only its horizontal and bottom insets. The keyboard is handled by imePadding.
                 CompositionLocalProvider(
                     LocalPlayerAwareWindowInsets provides windowInsets
                         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)

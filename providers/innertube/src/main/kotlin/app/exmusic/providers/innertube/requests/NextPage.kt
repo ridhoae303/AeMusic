@@ -59,7 +59,7 @@ suspend fun Innertube.nextPage(body: NextBody): Result<Innertube.NextPage>? =
             playlistSetVideoId = body.playlistSetVideoId,
             params = body.params,
             itemsPage = playlistPanelRenderer
-                ?.toSongsPage()
+                ?.toItemsPage()
         )
     }
 
@@ -75,17 +75,20 @@ suspend fun Innertube.nextPage(body: ContinuationBody) = runCatchingCancellable 
     response
         .continuationContents
         ?.playlistPanelContinuation
-        ?.toSongsPage()
+        ?.toItemsPage()
 }
 
-private fun NextResponse.MusicQueueRenderer.Content.PlaylistPanelRenderer?.toSongsPage() =
-    Innertube.ItemsPage(
+private fun NextResponse.MusicQueueRenderer.Content.PlaylistPanelRenderer?.toItemsPage() =
+    Innertube.ItemsPage<Innertube.Item>(
         items = this
             ?.contents
             ?.mapNotNull(
                 NextResponse.MusicQueueRenderer.Content.PlaylistPanelRenderer.Content
                 ::playlistPanelVideoRenderer
-            )?.mapNotNull(Innertube.SongItem::from),
+            )
+            ?.mapNotNull { renderer ->
+                Innertube.SongItem.from(renderer) ?: Innertube.VideoItem.from(renderer)
+            },
         continuation = this
             ?.continuations
             ?.firstOrNull()

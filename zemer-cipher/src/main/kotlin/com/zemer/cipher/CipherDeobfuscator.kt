@@ -80,7 +80,7 @@ object CipherDeobfuscator {
             onRendererGone(e, "deobfuscate")
             null
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Cipher deobfuscation failed, retrying with fresh JS: ${e.message}")
+            Timber.tag(TAG).e("Cipher deobfuscation failed (${e.javaClass.simpleName}); retrying with fresh JS")
             try {
                 PlayerJsFetcher.invalidateCache()
                 closeWebView()
@@ -92,7 +92,7 @@ object CipherDeobfuscator {
                 onRendererGone(retryE, "deobfuscate-retry")
                 null
             } catch (retryE: Exception) {
-                Timber.tag(TAG).e(retryE, "Cipher deobfuscation retry also failed: ${retryE.message}")
+                Timber.tag(TAG).e("Cipher deobfuscation retry failed (${retryE.javaClass.simpleName})")
                 null
             }
         }
@@ -121,7 +121,7 @@ object CipherDeobfuscator {
             return null
         }
 
-        Timber.tag(TAG).d("Deobfuscating cipher for $videoId: sig=${obfuscatedSig.take(20)}..., sp=$sigParam")
+        Timber.tag(TAG).d("Deobfuscating stream cipher (signatureLength=${obfuscatedSig.length}, hasParamName=${sigParam.isNotBlank()})")
 
         val webView = getOrCreateWebView(forceRefresh = isRetry)
             ?: return null
@@ -154,7 +154,7 @@ object CipherDeobfuscator {
             onRendererGone(e, "n-transform")
             url
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "N-transform failed, returning original URL: ${e.message}")
+            Timber.tag(TAG).e("N-transform failed (${e.javaClass.simpleName}); returning original URL")
             url
         }
     }
@@ -167,7 +167,7 @@ object CipherDeobfuscator {
             return url
         }
         val nValue = Uri.decode(nMatch.groupValues[1])
-        Timber.tag(TAG).d("N-param found: $nValue")
+        Timber.tag(TAG).d("N-param found (length=${nValue.length})")
 
         val webView = getOrCreateWebView(forceRefresh = false) ?: return url
 
@@ -178,7 +178,7 @@ object CipherDeobfuscator {
 
         val transformedN = webView.transformN(nValue)
         rendererRecoveryPolicy.onSuccess()
-        Timber.tag(TAG).d("N-param transformed: $nValue -> $transformedN")
+        Timber.tag(TAG).d("N-param transformed (inputLength=${nValue.length}, outputLength=${transformedN.length})")
 
         // Replace n= parameter in URL
         return url.replaceFirst(
@@ -195,8 +195,7 @@ object CipherDeobfuscator {
     private suspend fun onRendererGone(e: CipherRendererGoneException, where: String) {
         rendererRecoveryPolicy.onFailure(SystemClock.elapsedRealtime())
         Timber.tag(TAG).e(
-            e,
-            "WebView renderer gone during $where (consecutive failures: " +
+            "WebView renderer gone during $where (error=${e.javaClass.simpleName}, consecutive failures: " +
                 "${rendererRecoveryPolicy.consecutiveFailures}) — dropping cipher WebView"
         )
         closeWebView()
@@ -303,7 +302,7 @@ object CipherDeobfuscator {
     private suspend fun closeWebView() {
         withContext(Dispatchers.Main) {
             runCatching { cipherWebView?.close() }
-                .onFailure { Timber.tag(TAG).w("closeWebView threw: $it") }
+                .onFailure { Timber.tag(TAG).w("closeWebView failed (${it.javaClass.simpleName})") }
         }
         cipherWebView = null
         currentPlayerHash = null

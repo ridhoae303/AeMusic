@@ -40,7 +40,7 @@ import app.exmusic.exilonium.utils.playingSong
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 
-// TODO: migrate to single impl for all 'song lists'
+// TODO: Reuse the shared song-list implementation.
 
 @Composable
 fun AlbumSongs(
@@ -67,7 +67,7 @@ fun AlbumSongs(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                .only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)
                 .asPaddingValues(),
             modifier = Modifier
                 .background(colorPalette.screenBackground)

@@ -1,7 +1,17 @@
 package app.exmusic.exilonium.ui.components.themed
 
+import android.Manifest
+import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Companion.Left
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Companion.Right
@@ -28,7 +38,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +87,8 @@ import app.exmusic.exilonium.transaction
 import app.exmusic.exilonium.ui.items.SongItem
 import app.exmusic.exilonium.ui.screens.albumRoute
 import app.exmusic.exilonium.ui.screens.artistRoute
+import app.exmusic.exilonium.ui.screens.settings.SettingsShortcutState
+import app.exmusic.exilonium.ui.screens.settingsRoute
 import app.exmusic.exilonium.ui.screens.home.HideSongDialog
 import app.exmusic.exilonium.utils.addNext
 import app.exmusic.exilonium.utils.asMediaItem
@@ -224,6 +236,7 @@ fun BaseMediaItemMenu(
     onRemoveFromCache: (() -> Unit)? = null,
     onRemoveFromHistory: (() -> Unit)? = null,
     onShowSpeedDialog: (() -> Unit)? = null,
+    onShowLockDurationDialog: (() -> Unit)? = null,
     onShowNormalizationDialog: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -269,6 +282,7 @@ fun BaseMediaItemMenu(
         onRemoveFromCache = onRemoveFromCache,
         onRemoveFromHistory = onRemoveFromHistory,
         onShowSpeedDialog = onShowSpeedDialog,
+        onShowLockDurationDialog = onShowLockDurationDialog,
         onShowNormalizationDialog = onShowNormalizationDialog,
         modifier = modifier
     )
@@ -295,6 +309,7 @@ fun MediaItemMenu(
     onRemoveFromCache: (() -> Unit)? = null,
     onRemoveFromHistory: (() -> Unit)? = null,
     onShowSpeedDialog: (() -> Unit)? = null,
+    onShowLockDurationDialog: (() -> Unit)? = null,
     onShowNormalizationDialog: (() -> Unit)? = null
 ) {
     val (colorPalette, typography) = LocalAppearance.current
@@ -302,12 +317,151 @@ fun MediaItemMenu(
     val uriHandler = LocalUriHandler.current
     val binder = LocalPlayerServiceBinder.current
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     val isLocal by remember { derivedStateOf { mediaItem.isLocal } }
+    var isConfirmingLocalAudioDeletion by rememberSaveable(mediaItem.mediaId) {
+        mutableStateOf(false)
+    }
+    var pendingLocalAudioDeleteUri by remember(mediaItem.mediaId) {
+        mutableStateOf<Uri?>(null)
+    }
+
+    fun removeLocalAudioEntry() {
+        val mediaId = mediaItem.mediaId
+        coroutineScope.launch(Dispatchers.IO) {
+            Database.songOnce(mediaId)?.let { song ->
+                transaction {
+                    Database.delete(song)
+                    Database.deleteEventsFor(mediaId)
+                    Database.deleteWrapperPlaybackFor(mediaId)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                binder?.player?.let { activePlayer ->
+                    val matchingIndices = (0 until activePlayer.mediaItemCount).filter { index ->
+                        activePlayer.getMediaItemAt(index).mediaId == mediaId
+                    }
+                    if (activePlayer.currentMediaItem?.mediaId == mediaId) {
+                        activePlayer.pause()
+                        activePlayer.stop()
+                    }
+                    matchingIndices.asReversed().forEach(activePlayer::removeMediaItem)
+                }
+                onDismiss()
+            }
+        }
+    }
+
+    suspend fun deleteLocalAudioUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        context.contentResolver.delete(uri, null, null) > 0
+    }
+
+    val deleteApprovalLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val uri = pendingLocalAudioDeleteUri
+        pendingLocalAudioDeleteUri = null
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                removeLocalAudioEntry()
+            } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                coroutineScope.launch {
+                    val deleted = runCatching { deleteLocalAudioUri(uri) }.getOrDefault(false)
+                    if (deleted) removeLocalAudioEntry()
+                    else context.toast(context.getString(R.string.local_audio_delete_failed))
+                }
+            }
+        }
+    }
+
+    val legacyDeletePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val uri = pendingLocalAudioDeleteUri
+        pendingLocalAudioDeleteUri = null
+        if (granted && uri != null) {
+            coroutineScope.launch {
+                val deleted = runCatching { deleteLocalAudioUri(uri) }.getOrDefault(false)
+                if (deleted) removeLocalAudioEntry()
+                else context.toast(context.getString(R.string.local_audio_delete_failed))
+            }
+        } else if (uri != null) {
+            context.toast(context.getString(R.string.local_audio_delete_permission_denied))
+        }
+    }
+
+    fun requestLocalAudioDeletion() {
+        val uri = mediaItem.localConfiguration?.uri
+        if (uri == null) {
+            context.toast(context.getString(R.string.local_audio_delete_failed))
+            return
+        }
+
+        pendingLocalAudioDeleteUri = uri
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> runCatching {
+                val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                deleteApprovalLauncher.launch(
+                    IntentSenderRequest.Builder(request.intentSender).build()
+                )
+            }.onFailure {
+                pendingLocalAudioDeleteUri = null
+                context.toast(context.getString(R.string.local_audio_delete_failed))
+            }
+
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> coroutineScope.launch {
+                try {
+                    val deleted = deleteLocalAudioUri(uri)
+                    pendingLocalAudioDeleteUri = null
+                    if (deleted) removeLocalAudioEntry()
+                    else context.toast(context.getString(R.string.local_audio_delete_failed))
+                } catch (error: RecoverableSecurityException) {
+                    withContext(Dispatchers.Main) {
+                        runCatching {
+                            deleteApprovalLauncher.launch(
+                                IntentSenderRequest.Builder(
+                                    error.userAction.actionIntent.intentSender
+                                ).build()
+                            )
+                        }.onFailure {
+                            pendingLocalAudioDeleteUri = null
+                            context.toast(context.getString(R.string.local_audio_delete_failed))
+                        }
+                    }
+                } catch (_: Exception) {
+                    pendingLocalAudioDeleteUri = null
+                    context.toast(context.getString(R.string.local_audio_delete_failed))
+                }
+            }
+
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED -> coroutineScope.launch {
+                val deleted = runCatching { deleteLocalAudioUri(uri) }.getOrDefault(false)
+                pendingLocalAudioDeleteUri = null
+                if (deleted) removeLocalAudioEntry()
+                else context.toast(context.getString(R.string.local_audio_delete_failed))
+            }
+
+            else -> legacyDeletePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    if (isConfirmingLocalAudioDeletion) ConfirmationDialog(
+        text = stringResource(R.string.confirm_delete_local_audio_file),
+        confirmText = stringResource(R.string.delete),
+        onDismiss = { isConfirmingLocalAudioDeletion = false },
+        onConfirm = {
+            isConfirmingLocalAudioDeletion = false
+            requestLocalAudioDeletion()
+        }
+    )
 
     var isViewingPlaylists by remember { mutableStateOf(false) }
+    var showLocalTagEditor by remember { mutableStateOf(false) }
     var height by remember { mutableStateOf(0.dp) }
     var likedAt by remember { mutableStateOf<Long?>(null) }
+    var likeBurstTrigger by remember(mediaItem.mediaId) { mutableIntStateOf(0) }
     var isBlacklisted by remember { mutableStateOf(false) }
 
     val extras = remember(mediaItem) { mediaItem.mediaMetadata.extras?.songBundle }
@@ -329,6 +483,11 @@ fun MediaItemMenu(
             }
         )
     }
+
+    if (showLocalTagEditor) LocalTagEditorDialog(
+        mediaItem = mediaItem,
+        onDismiss = { showLocalTagEditor = false }
+    )
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -443,25 +602,33 @@ fun MediaItemMenu(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        icon = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
-                        color = colorPalette.favoritesIcon,
-                        onClick = {
-                            query {
-                                if (
-                                    Database.like(
-                                        songId = mediaItem.mediaId,
-                                        likedAt = if (likedAt == null) System.currentTimeMillis() else null
-                                    ) != 0
-                                ) return@query
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(4.dp).size(32.dp)
+                    ) {
+                        IconButton(
+                            icon = if (likedAt == null) R.drawable.heart_outline else R.drawable.heart,
+                            color = colorPalette.favoritesIcon,
+                            onClick = {
+                                query {
+                                    if (
+                                        Database.like(
+                                            songId = mediaItem.mediaId,
+                                            likedAt = if (likedAt == null) System.currentTimeMillis() else null
+                                        ) != 0
+                                    ) return@query
 
-                                Database.insert(mediaItem, Song::toggleLike)
-                            }
-                        },
-                        modifier = Modifier
-                            .padding(all = 4.dp)
-                            .size(18.dp)
-                    )
+                                    Database.insert(mediaItem, Song::toggleLike)
+                                    if (likedAt == null) likeBurstTrigger++
+                                }
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                        LikeBurstEffect(
+                            trigger = likeBurstTrigger,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
 
                     if (!isLocal) IconButton(
                         icon = R.drawable.share_social,
@@ -705,6 +872,40 @@ fun MediaItemMenu(
                         )
                     )
                 }
+                onShowLockDurationDialog?.let {
+                    add(
+                        MenuGroupedItem(
+                            icon = R.drawable.lock_duration,
+                            text = stringResource(R.string.lock_duration),
+                            onClick = {
+                                onDismiss()
+                                onShowLockDurationDialog()
+                            }
+                        )
+                    )
+                }
+                add(
+                    MenuGroupedItem(
+                        icon = R.drawable.audio_quality,
+                        text = stringResource(R.string.stream_quality),
+                        onClick = {
+                            onDismiss()
+                            SettingsShortcutState.request(2, "audio_quality")
+                            if (!SettingsShortcutState.isOpen) settingsRoute.global()
+                        }
+                    )
+                )
+                add(
+                    MenuGroupedItem(
+                        icon = R.drawable.picture_in_picture,
+                        text = stringResource(R.string.pip),
+                        onClick = {
+                            onDismiss()
+                            SettingsShortcutState.request(0, "pip")
+                            if (!SettingsShortcutState.isOpen) settingsRoute.global()
+                        }
+                    )
+                )
                 onShowNormalizationDialog?.let {
                     add(
                         MenuGroupedItem(
@@ -811,7 +1012,23 @@ fun MediaItemMenu(
             }
 
             val libraryGroup = buildList {
-                if (!isLocal && !isCached(mediaItem.mediaId)) {
+                if (isLocal) {
+                    add(
+                        MenuGroupedItem(
+                            icon = R.drawable.pencil,
+                            text = stringResource(R.string.edit_tags),
+                            onClick = { showLocalTagEditor = true }
+                        )
+                    )
+                    add(
+                        MenuGroupedItem(
+                            icon = R.drawable.trash,
+                            text = stringResource(R.string.delete_local_audio_file),
+                            onClick = { isConfirmingLocalAudioDeletion = true }
+                        )
+                    )
+                }
+                if (!isLocal && !isCached(mediaItem.mediaId, mediaType = extras?.wrapperMediaType)) {
                     add(
                         MenuGroupedItem(
                             icon = R.drawable.download,

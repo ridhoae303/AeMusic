@@ -151,7 +151,7 @@ object PlayerConfigStore {
             try {
                 refreshIfStale()
             } catch (e: Exception) {
-                Timber.tag(TAG).w(e, "Startup config refresh failed: ${e.message}")
+                Timber.tag(TAG).w("Startup config refresh failed (${e.javaClass.simpleName})")
             }
         }
     }
@@ -294,7 +294,7 @@ object PlayerConfigStore {
                 return applyRemote(remote, body, response.header("ETag").orEmpty())
             }
         } catch (e: Exception) {
-            Timber.tag(TAG).w(e, "Remote config fetch failed: ${e.message} — keeping previous configs")
+            Timber.tag(TAG).w("Remote config fetch failed (${e.javaClass.simpleName}) — keeping previous configs")
             return false
         }
     }
@@ -320,7 +320,7 @@ object PlayerConfigStore {
             cacheFile()?.let { writeAtomic(it, body) }
             writeMeta(etag, System.currentTimeMillis())
         } catch (e: Exception) {
-            Timber.tag(TAG).w(e, "Could not persist remote configs (kept in memory): ${e.message}")
+            Timber.tag(TAG).w("Could not persist remote configs (kept in memory; ${e.javaClass.simpleName})")
         }
         return changed
     }
@@ -332,7 +332,7 @@ object PlayerConfigStore {
         val text = try {
             read() ?: return null
         } catch (e: Exception) {
-            Timber.tag(TAG).w(e, "Could not read $label: ${e.message}")
+            Timber.tag(TAG).w("Could not read $label (${e.javaClass.simpleName})")
             return null
         }
         return when (val result = PlayerConfigParser.parse(text)) {
@@ -382,7 +382,7 @@ object PlayerConfigStore {
         try {
             metaFile()?.let { writeAtomic(it, "$etag\n$lastFetchMs") }
         } catch (e: Exception) {
-            Timber.tag(TAG).w(e, "Could not write config meta: ${e.message}")
+            Timber.tag(TAG).w("Could not write config meta (${e.javaClass.simpleName})")
         }
     }
 

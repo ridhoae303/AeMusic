@@ -13,7 +13,7 @@ data class YouTubeDLResponse(
     val formats: List<Format>? = null,
     /**
      * Absent whenever yt-dlp only knows the size from the bitrate, so it cannot be required: a
-     * missing size has to read as "unknown length", not as a song that refused to play.
+     * missing size must be treated as an unknown length.
      */
     @SerialName("filesize")
     val fileSize: Long? = null,

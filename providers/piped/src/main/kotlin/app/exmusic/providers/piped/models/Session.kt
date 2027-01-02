@@ -2,7 +2,6 @@ package app.exmusic.providers.piped.models
 
 import io.ktor.http.Url
 
-// marker class
 @JvmInline
 value class Session internal constructor(private val value: Pair<Url, String>) {
     val apiBaseUrl get() = value.first
