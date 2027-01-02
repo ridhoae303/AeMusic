@@ -1,0 +1,311 @@
+package app.exmusic.exilonium.ui.screens.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Companion.Left
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Companion.Right
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.media3.common.C
+import app.exmusic.core.ui.Dimensions
+import app.exmusic.core.ui.LocalAppearance
+import app.exmusic.core.ui.utils.px
+import app.exmusic.exilonium.Database
+import app.exmusic.exilonium.LocalPlayerServiceBinder
+import app.exmusic.exilonium.R
+import app.exmusic.exilonium.preferences.PlayerPreferences
+import app.exmusic.exilonium.service.LoginRequiredException
+import app.exmusic.exilonium.service.PlayableFormatNotFoundException
+import app.exmusic.exilonium.service.RestrictedVideoException
+import app.exmusic.exilonium.service.UnplayableException
+import app.exmusic.exilonium.service.VideoIdMismatchException
+import app.exmusic.exilonium.service.isLocal
+import app.exmusic.exilonium.ui.components.themed.LikeBurstEffect
+import app.exmusic.exilonium.ui.modifiers.onSwipe
+import app.exmusic.exilonium.utils.findCause
+import app.exmusic.exilonium.utils.forceSeekToNext
+import app.exmusic.exilonium.utils.forceSeekToPrevious
+import app.exmusic.exilonium.utils.isInPip
+import app.exmusic.exilonium.utils.thumbnail
+import app.exmusic.exilonium.utils.windowState
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import kotlinx.coroutines.launch
+import java.io.FileNotFoundException
+import java.net.UnknownHostException
+import java.nio.channels.UnresolvedAddressException
+
+@Composable
+fun Thumbnail(
+    isShowingLyrics: Boolean,
+    onShowLyrics: (Boolean) -> Unit,
+    onOpenDialog: () -> Unit,
+    likedAt: Long?,
+    setLikedAt: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Fit,
+    shouldShowSynchronizedLyrics: Boolean = PlayerPreferences.isShowingSynchronizedLyrics,
+    setShouldShowSynchronizedLyrics: (Boolean) -> Unit = {
+        PlayerPreferences.isShowingSynchronizedLyrics = it
+    },
+    showLyricsControls: Boolean = true
+) {
+    val binder = LocalPlayerServiceBinder.current
+    val (colorPalette, _, _, thumbnailShape) = LocalAppearance.current
+
+    val (window, error) = windowState()
+
+    val coroutineScope = rememberCoroutineScope()
+    val transitionState = remember { SeekableTransitionState(false) }
+    val transition = rememberTransition(transitionState)
+    val opacity by transition.animateFloat(label = "") { if (it) 1f else 0f }
+    val scale by transition.animateFloat(
+        label = "",
+        transitionSpec = {
+            spring(dampingRatio = Spring.DampingRatioLowBouncy)
+        }
+    ) { if (it) 1f else 0f }
+    val isInPip = isInPip()
+
+    AnimatedContent(
+        targetState = window,
+        contentKey = { it?.mediaItem?.mediaId },
+        transitionSpec = {
+            val duration = 500
+            val initial = initialState
+            val target = targetState
+
+            if (initial == null || target == null) return@AnimatedContent ContentTransform(
+                targetContentEnter = fadeIn(tween(duration)),
+                initialContentExit = fadeOut(tween(duration)),
+                sizeTransform = null
+            )
+
+            val sizeTransform = SizeTransform(clip = false) { _, _ ->
+                tween(durationMillis = duration, delayMillis = duration)
+            }
+
+            val direction = if (target.firstPeriodIndex < initial.firstPeriodIndex) Right else Left
+
+            ContentTransform(
+                targetContentEnter = slideIntoContainer(direction, tween(duration)) +
+                    fadeIn(tween(duration)) +
+                    scaleIn(tween(duration), 0.85f),
+                initialContentExit = slideOutOfContainer(direction, tween(duration)) +
+                    fadeOut(tween(duration)) +
+                    scaleOut(tween(duration), 0.85f),
+                sizeTransform = sizeTransform
+            )
+        },
+        modifier = modifier.onSwipe(
+            onSwipeLeft = {
+                binder?.player?.forceSeekToNext()
+            },
+            onSwipeRight = {
+                binder?.player?.forceSeekToPrevious(seekToStart = false)
+            }
+        ),
+        contentAlignment = Alignment.Center,
+        label = ""
+    ) { currentWindow ->
+        val shadowElevation by animateDpAsState(
+            targetValue = if (window == currentWindow) 8.dp else 0.dp,
+            animationSpec = tween(
+                durationMillis = 500,
+                easing = LinearEasing
+            ),
+            label = ""
+        )
+        val blurRadius by animateDpAsState(
+            targetValue = if (isShowingLyrics || error != null) 8.dp else 0.dp,
+            animationSpec = tween(500),
+            label = ""
+        )
+
+        var aspectRatio by remember(currentWindow?.mediaItem?.mediaId) { mutableFloatStateOf(1f) }
+
+        if (currentWindow != null) Box(
+            modifier = Modifier
+                .let { if (isInPip) it.fillMaxSize() else it.aspectRatio(aspectRatio) }
+                .clip(if (isInPip) RectangleShape else thumbnailShape)
+                .shadow(
+                    elevation = shadowElevation,
+                    shape = thumbnailShape,
+                    clip = false
+                )
+        ) {
+            var height by remember { mutableIntStateOf(0) }
+            var likeBurstTrigger by remember(currentWindow.mediaItem.mediaId) { mutableIntStateOf(0) }
+            val context = LocalContext.current
+            val targetSizePx = (Dimensions.thumbnails.player.song - 64.dp).px
+            val artworkUri = currentWindow.mediaItem.mediaMetadata.artworkUri
+            val sizedUri = remember(artworkUri, targetSizePx) { artworkUri?.thumbnail(targetSizePx) }
+            var currentUri by remember(sizedUri) { mutableStateOf(sizedUri) }
+            // Decode at the expanded player size even when shrunk in the fullscreen lyrics header.
+            val imageRequest = remember(context, currentUri, targetSizePx) {
+                ImageRequest.Builder(context)
+                    .data(currentUri)
+                    .size(targetSizePx)
+                    .build()
+            }
+
+            AsyncImage(
+                model = imageRequest,
+                placeholder = painterResource(id = R.drawable.ic_launcher_foreground),
+                error = painterResource(id = R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                contentScale = contentScale,
+                onSuccess = { state ->
+                    val image = state.result.image
+                    if (image.width > 0 && image.height > 0) {
+                        aspectRatio = image.width.toFloat() / image.height
+                    }
+                },
+                onError = {
+                    val url = currentUri?.toString()
+                    when {
+                        url != null && url.contains("maxresdefault.jpg") ->
+                            currentUri = url.replace("maxresdefault.jpg", "hqdefault.jpg").toUri()
+
+                        currentUri != artworkUri -> currentUri = artworkUri
+                    }
+                },
+                modifier = Modifier
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { onShowLyrics(true) },
+                            onDoubleTap = {
+                                if (likedAt == null) {
+                                    setLikedAt(System.currentTimeMillis())
+                                    likeBurstTrigger++
+                                }
+
+                                coroutineScope.launch {
+                                    val spec = tween<Float>(durationMillis = 500)
+                                    transitionState.animateTo(true, spec)
+                                    transitionState.animateTo(false, spec)
+                                }
+                            }
+                        )
+                    }
+                    .align(Alignment.Center)
+                    .fillMaxSize()
+                    .background(colorPalette.background0)
+                    .let {
+                        if (blurRadius == 0.dp) it else it.blur(radius = blurRadius)
+                    }
+                    .onGloballyPositioned { coords ->
+                        coords.size.height.let { if (it > 0) height = it }
+                    }
+            )
+
+            Lyrics(
+                mediaId = currentWindow.mediaItem.mediaId,
+                isDisplayed = isShowingLyrics && error == null,
+                onDismiss = { onShowLyrics(false) },
+                ensureSongInserted = { Database.insert(currentWindow.mediaItem) },
+                mediaMetadataProvider = currentWindow.mediaItem::mediaMetadata,
+                durationProvider = { binder?.player?.duration ?: C.TIME_UNSET },
+                onOpenDialog = onOpenDialog,
+                modifier = if (isInPip) Modifier.fillMaxSize() else Modifier.height(height.px.dp),
+                shouldShowSynchronizedLyrics = shouldShowSynchronizedLyrics,
+                setShouldShowSynchronizedLyrics = setShouldShowSynchronizedLyrics,
+                showControls = showLyricsControls
+            )
+
+            Image(
+                painter = painterResource(R.drawable.heart),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(colorPalette.accent),
+                modifier = Modifier
+                    .fillMaxSize(0.5f)
+                    .aspectRatio(1f)
+                    .align(Alignment.Center)
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        alpha = opacity,
+                        shadowElevation = 8.dp.px.toFloat()
+                    )
+            )
+            LikeBurstEffect(
+                trigger = likeBurstTrigger,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            PlaybackError(
+                isDisplayed = error != null,
+                messageProvider = {
+                    when {
+                        currentWindow.mediaItem.isLocal &&
+                            error?.findCause<FileNotFoundException>() != null ->
+                            stringResource(R.string.error_local_music_deleted)
+
+                        error?.findCause<UnresolvedAddressException>() != null ||
+                            error?.findCause<UnknownHostException>() != null ->
+                            stringResource(R.string.error_network)
+
+                        error?.findCause<PlayableFormatNotFoundException>() != null ->
+                            stringResource(R.string.error_unplayable)
+
+                        error?.findCause<UnplayableException>() != null ->
+                            stringResource(R.string.error_source_deleted)
+
+                        error?.findCause<LoginRequiredException>() != null ||
+                            error?.findCause<RestrictedVideoException>() != null ->
+                            stringResource(R.string.error_server_restrictions)
+
+                        error?.findCause<VideoIdMismatchException>() != null ->
+                            stringResource(R.string.error_id_mismatch)
+
+                        else -> stringResource(R.string.error_unknown_playback)
+                    }
+                },
+                onDismiss = { binder?.player?.prepare() },
+                modifier = Modifier.height(height.px.dp)
+            )
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The encrypted identity payload is bound to an Android Keystore key on this device. -->
+    <exclude domain="sharedpref" path="local_profile_v1.xml" />
+    <exclude domain="file" path="profile/" />
+</full-backup-content>

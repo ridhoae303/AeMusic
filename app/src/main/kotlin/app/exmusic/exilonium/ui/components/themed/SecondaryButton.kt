@@ -1,0 +1,53 @@
+package app.exmusic.exilonium.ui.components.themed
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import app.exmusic.core.ui.LocalAppearance
+import app.exmusic.core.ui.surface
+import app.exmusic.exilonium.utils.performTickHaptic
+import app.exmusic.exilonium.utils.rememberHapticFeedback
+
+@Composable
+fun SecondaryButton(
+    onClick: () -> Unit,
+    @DrawableRes iconId: Int,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val (colorPalette) = LocalAppearance.current
+    val haptic = rememberHapticFeedback()
+
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(enabled = enabled) {
+                haptic.performTickHaptic()
+                onClick()
+            }
+            .background(colorPalette.surface)
+            .size(48.dp)
+    ) {
+        Image(
+            painter = painterResource(iconId),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(
+                if (enabled) colorPalette.text else colorPalette.textDisabled
+            ),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(18.dp)
+        )
+    }
+}

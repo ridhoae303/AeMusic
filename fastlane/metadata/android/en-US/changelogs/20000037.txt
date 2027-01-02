@@ -1,0 +1,7 @@
+* Reworked the Home and Search navigation with clearer labels and a visible selected-tab state.
+* Refreshed the Quick Picks header and Search field.
+* Added BA Touch FX with multi-touch trails, tap effects, particles, and the OpenGL-to-Canvas fallback.
+* Ported the touch renderer from Java to Kotlin and connected it to the Activity lifecycle.
+* Added ridhoae303 to Main Contributors and localized the credit across all 17 app locales.
+* Gave the arm64, x64, and universal APKs separate version-code ranges.
+* Updated the tagged release workflow to require a signing key and verify APK signatures before publishing.
